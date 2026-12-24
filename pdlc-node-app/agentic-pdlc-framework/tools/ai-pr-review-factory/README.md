@@ -27,6 +27,7 @@ The risky demo intentionally exits 1 (FAIL): one blocker and one warning. The mo
    ```dotenv
    OPENROUTER_API_KEY=your-key-here
    OPENROUTER_MODEL=your-selected-model-id
+   OPENROUTER_MAX_TOKENS=8192
    ```
    Free models may be rate limited and may fail to return valid structured JSON. No specific free model is assumed to remain available.
 4. Run:
@@ -100,7 +101,7 @@ Agents are independent calls with the same read-only input and task-specific Mar
 Edit factory.config.json (or pass --config your-policy.json):
 - agents: select a subset of the six agent roles.
 - maxInputBytes: limit serialized user input, not exact tokens.
-- maxOutputTokens: requested generation limit per call.
+- Set the per-call output limit in OPENROUTER_MAX_TOKENS. Live reviews require a positive integer even with --config. Mock reviews need no environment settings.
 - maxCalls: total provider calls per run, persisted before calls.
 - maxObservedCostUsd: stop before a new call when accumulated known cost reaches this threshold. A single request may exceed it; unknown usage stops future calls. This is NOT an absolute spending cap. Use an OpenRouter key with a provider-side limit as additional protection.
 - timeoutMs: network request timeout.

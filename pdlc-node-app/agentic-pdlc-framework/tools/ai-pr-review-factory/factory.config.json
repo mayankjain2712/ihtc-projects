@@ -1,7 +1,6 @@
 {
   "agents": ["code", "security", "architecture", "testing", "requirements", "performance"],
   "maxInputBytes": 60000,
-  "maxOutputTokens": 1800,
   "maxCalls": 6,
   "maxObservedCostUsd": 0.30,
   "timeoutMs": 90000,
