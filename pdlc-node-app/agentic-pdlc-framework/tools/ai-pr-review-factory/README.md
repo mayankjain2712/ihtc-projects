@@ -27,6 +27,8 @@ The risky demo intentionally exits 1 (FAIL): one blocker and one warning. The mo
    ```dotenv
    OPENROUTER_API_KEY=your-key-here
    OPENROUTER_MODEL=your-selected-model-id
+   OPENROUTER_MAX_TOKENS=8192
+   OPENROUTER_TIMEOUT_MS=180000
    ```
    Free models may be rate limited and may fail to return valid structured JSON. No specific free model is assumed to remain available.
 4. Run:
@@ -36,7 +38,7 @@ The risky demo intentionally exits 1 (FAIL): one blocker and one warning. The mo
    Use a new output directory for another run, or omit --out to generate one. For a project with a completed checkpoint, use --resume as documented below.
 5. Inspect `runs/live-1/report.md` and `report.json`. If your model returns invalid JSON, incomplete output, or ungrounded evidence the associated agent is marked FAILED, rather than silently accepted.
 
-Live mode sends the input JSON (including source diff and requirements) and agent instructions to OpenRouter and its routing providers. Never use confidential client data, patient data, or production secrets without approval. Start with the synthetic fixtures. No API key is embedded here. Do not paste keys into chat.
+Live mode sends the annotated diff, requirements, response schema and agent instructions to OpenRouter and its routing providers. Never use confidential client data, patient data, or production secrets without approval. Start with the synthetic fixtures. No API key is embedded here. Do not paste keys into chat.
 
 OpenRouter API documentation: https://openrouter.ai/docs/api-reference/chat-completion
 Usage documentation: https://openrouter.ai/docs/cookbook/administration/usage-accounting
@@ -95,15 +97,23 @@ Local Git / external CI / external SDLC factory
 
 Agents are independent calls with the same read-only input and task-specific Markdown instructions. The shared skill defines the evidence and output contract. They run sequentially by design, so observed usage can be checked before another request; a parallel executor would need budget reservations and reconciliation. No agent has tools, shell execution, Git credentials, or write access. TypeScript validation and policy are enforced outside the model. The harness does not publish reviews or merge PRs.
 
+## Live review token usage
+
+Each OpenRouter reviewer receives all diff hunks and requirements. The harness removes repeated Git headers, keeps CI checks and revision metadata local, and labels added lines with a numeric reference. The model returns that reference and an exact source excerpt. The harness resolves the path and line locally and checks the excerpt against the original diff. A mismatched reference fails the review.
+
+Live requests use a strict JSON schema and request low reasoning effort. Use a model that supports structured outputs. Reasoning controls depend on model support. The report includes provider-reported reasoning tokens within the output count. If a breakdown is unavailable the aggregate reasoning and non-reasoning counts are null. The harness never stores reasoning text.
+
+Optionally set `OPENROUTER_REVIEW_MAX_TOKENS` in the factory's local `.env` or GitHub Actions repository variables. This positive integer budgets output across one review. Each remaining agent gets an equal share of the unused budget, rounded down and capped at `OPENROUTER_MAX_TOKENS`. For example, a 24,000-token budget and six reviewers allow the first reviewer up to 4,000 tokens if the per-request limit permits it. Leaving the variable unset preserves the per-call limit alone. Provider-reported usage can exceed a requested cap. Exhaustion, truncation or a missing result prevents PASS.
+
 ## Configure the factory
 
 Edit factory.config.json (or pass --config your-policy.json):
 - agents: select a subset of the six agent roles.
 - maxInputBytes: limit serialized user input, not exact tokens.
-- maxOutputTokens: requested generation limit per call.
+- Set the per-call output limit in OPENROUTER_MAX_TOKENS. Live reviews require a positive integer even with --config. Mock reviews need no environment settings.
 - maxCalls: total provider calls per run, persisted before calls.
 - maxObservedCostUsd: stop before a new call when accumulated known cost reaches this threshold. A single request may exceed it; unknown usage stops future calls. This is NOT an absolute spending cap. Use an OpenRouter key with a provider-side limit as additional protection.
-- timeoutMs: network request timeout.
+- OPENROUTER_TIMEOUT_MS is required for live reviews. Set it in the environment in milliseconds per request (1 to 2147483647).
 - requiredChecks: names of trusted CI results that must be PASS.
 
 OpenRouter response usage is recorded from provider-reported input/output tokens and charged cost, never from estimates by the model. Missing usage is treated as unknown. There is no automatic retry: a timed-out or interrupted call can have unknown billing, so the run stops safely. Start a new run only after checking provider activity.
