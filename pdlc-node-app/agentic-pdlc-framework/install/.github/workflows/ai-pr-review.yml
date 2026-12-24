@@ -59,6 +59,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENROUTER_API_KEY || '' }}
           OPENROUTER_TIMEOUT_MS: ${{ vars.OPENROUTER_TIMEOUT_MS }}
           OPENROUTER_MAX_TOKENS: ${{ vars.OPENROUTER_MAX_TOKENS }}
+          OPENROUTER_REVIEW_MAX_TOKENS: ${{ vars.OPENROUTER_REVIEW_MAX_TOKENS }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
         run: |
           mode=mock

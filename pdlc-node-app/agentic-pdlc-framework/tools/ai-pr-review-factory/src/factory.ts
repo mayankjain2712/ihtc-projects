@@ -2,11 +2,26 @@ import { readFile, mkdir, writeFile, rename, open, unlink } from "node:fs/promis
 import { createHash, randomUUID } from "node:crypto";
 import { resolve, join } from "node:path";
 import type { Agent, AgentResult, Config, Finding, Provider, ReviewInput } from "./types.ts";
+import { compactDiff } from "./diff.ts";
 import { validate, parseFindings } from "./validation.ts";
 
 const hash = (s:string) => createHash("sha256").update(s).digest("hex");
 const read = (url:URL) => readFile(url,"utf8");
 export async function defaultConfig(): Promise<Config> { return JSON.parse(await read(new URL("../factory.config.json",import.meta.url))); }
+
+function remainingShare(limit:number | undefined, results:AgentResult[], count:number) {
+  if (limit === undefined) return undefined;
+  const spent = results.reduce((sum,r)=>sum+(r.usage?.outputTokens ?? 0),0);
+  return Math.max(0,Math.floor((limit-spent)/(count-results.length)));
+}
+
+function reasoningUsage(results:AgentResult[], outputTokens:number) {
+  if (!results.length || results.some(r=>r.usage?.reasoningTokens === undefined)) {
+    return {reasoningTokens:null, nonReasoningTokens:null};
+  }
+  const reasoningTokens = results.reduce((sum,r)=>sum+r.usage!.reasoningTokens!,0);
+  return {reasoningTokens, nonReasoningTokens:outputTokens-reasoningTokens};
+}
 
 type State = { fingerprint:string; results:AgentResult[]; calls:number; inFlight:Agent|null };
 async function atomic(file:string, value:unknown) {
@@ -41,11 +56,18 @@ export function qualityGate(input:ReviewInput, config:Config, results:AgentResul
 export async function review(input:ReviewInput, options:{provider:Provider; config?:Config; runDir?:string; resume?:boolean}) {
   const config=options.config ?? await defaultConfig();
   validate(input,config);
-  const contract=await read(new URL("../skills/review-contract.md",import.meta.url));
-  const prompts=Object.fromEntries(await Promise.all(config.agents.map(async a=>[a,await read(new URL("../agents/"+a+".md",import.meta.url))+"\n"+contract])));
   const provider=options.provider;
-  const context=JSON.stringify(input);
-  const fingerprint=hash(JSON.stringify({input,config,prompts,provider:provider.id,model:provider.model,maxOutputTokens:provider.maxOutputTokens,timeoutMs:provider.timeoutMs}));
+  const format = provider.compact
+    ? 'Added lines use +N source. Copy N as integer ref. Exclude the +N prefix from evidence. Use the supplied findings and gaps schema.'
+    : '{"findings":[{"severity":"WARNING","ruleId":"id","file":"path","line":123,"evidence":"source","message":"issue","recommendation":"fix"}],"gaps":["missing evidence"]}';
+  const contract=await read(new URL("../skills/review-contract.md",import.meta.url)) + format;
+  const prompts=Object.fromEntries(await Promise.all(config.agents.map(async a=>[a,await read(new URL("../agents/"+a+".md",import.meta.url))+"\n"+contract])));
+  const context=provider.compact
+    ? "Requirements\n"+(input.requirements ?? "")+"\nDiff\n"+compactDiff(input.diff)
+    : JSON.stringify(input);
+  if (Buffer.byteLength(context)>config.maxInputBytes) throw Error("Annotated diff exceeds context byte limit");
+  const fingerprint=hash(JSON.stringify({input,context,config,prompts,provider:provider.id,model:provider.model,
+    maxOutputTokens:provider.maxOutputTokens,timeoutMs:provider.timeoutMs,reviewMaxTokens:provider.reviewMaxTokens}));
   const dir=resolve(options.runDir ?? join("runs",randomUUID()));
   await mkdir(dir,{recursive:true,mode:0o700});
   const lockPath=join(dir,"run.lock"), statePath=join(dir,"checkpoint.json");
@@ -77,15 +99,17 @@ export async function review(input:ReviewInput, options:{provider:Provider; conf
       if(state.results.some(r=>r.agent===agent)) continue;
       const reason=stop();
       if(reason){extraGaps.push(reason);break;}
+      const outputLimit = remainingShare(provider.reviewMaxTokens, state.results, config.agents.length);
+      if (outputLimit === 0) { extraGaps.push("Insufficient review output budget"); break; }
       state.inFlight=agent; state.calls++;
       await atomic(statePath,state);
       const start=Date.now();
       let result:AgentResult={agent,model:provider.model,status:"FAILED",findings:[],durationMs:0,usage:null,gaps:[]};
       try {
-        const response=await provider.review({agent,system:prompts[agent],context,config});
+        const response=await provider.review({agent,system:prompts[agent],context,config,outputLimit});
         result.model=response.model;result.usage=response.usage;
         if(response.finishReason!=="stop") throw Error("Non-complete model response: "+response.finishReason);
-        const parsed=parseFindings(response.text,agent,input.diff);
+        const parsed=parseFindings(response.text,agent,input.diff,provider.compact);
         result={...result,...parsed,status:"COMPLETE"};
       } catch(e) {
         result.error=e instanceof Error?e.message:"Agent failed";
@@ -95,13 +119,18 @@ export async function review(input:ReviewInput, options:{provider:Provider; conf
       await atomic(statePath,state);
       console.error(`[${agent}] ${result.status} | ${result.durationMs} ms | ${result.usage?result.usage.costUsd.toFixed(6)+" USD":"usage unknown"}`);
     }
+    const outputTokens = state.results.reduce((sum,r)=>sum+(r.usage?.outputTokens ?? 0),0);
+    if (provider.reviewMaxTokens !== undefined && outputTokens > provider.reviewMaxTokens) {
+      extraGaps.push("Provider exceeded requested output budget");
+    }
     if(total()>=config.maxObservedCostUsd) extraGaps.push("Observed cost reached/exceeded budget threshold");
     if(!input.requirements?.trim() && config.agents.includes("requirements"))extraGaps.push("No requirements supplied");
     if(provider.id==="mock")extraGaps.push("Mock mode: fixture rules only, not a live AI review");
     const gate=qualityGate(input,config,state.results,extraGaps);
     const report={id:input.id,revision:input.revision,runDir:dir,provider:provider.id,gate,agents:state.results,telemetry:{
+      ...reasoningUsage(state.results,outputTokens),
       calls:state.calls,inputTokens:state.results.reduce((s,r)=>s+(r.usage?.inputTokens??0),0),
-      outputTokens:state.results.reduce((s,r)=>s+(r.usage?.outputTokens??0),0),
+      outputTokens, reviewMaxTokens:provider.reviewMaxTokens,
       knownCostUsd:total(),usageComplete:state.results.every(r=>!!r.usage),budgetThresholdUsd:config.maxObservedCostUsd
     },notes:["Check results are caller-supplied and must come from trusted CI in production.","No code was executed. Findings are advisory, not proof of safety. Human approval is external; no PR is published."]};
     await atomic(join(dir,"report.json"),report);
@@ -112,7 +141,10 @@ export async function review(input:ReviewInput, options:{provider:Provider; conf
       "## Findings",...gate.findings.map(f=>`- **${f.severity}** [${f.agent}/${f.ruleId}] ${f.file}:${f.line} — ${f.message}\n  - Evidence: ${f.evidence}\n  - Fix: ${f.recommendation}`),
       "## Evidence gaps",...gate.gaps.map(g=>"- "+g),...gate.failedChecks.map(c=>"- Failed check: "+c),
       "## Agent execution",...state.results.map(r=>`- ${r.agent}: ${r.status}; ${r.model}; ${r.durationMs}ms; ${r.usage? r.usage.inputTokens+" input / "+r.usage.outputTokens+" output / $"+r.usage.costUsd:"usage unknown"}${r.error?" — "+r.error:""}`),
-      "## Telemetry", "Known cost: $"+total()+"; complete: "+report.telemetry.usageComplete, ...report.notes
+      "## Telemetry",
+      "Output tokens "+outputTokens+", reasoning "+(report.telemetry.reasoningTokens ?? "unknown")+
+        ", non-reasoning "+(report.telemetry.nonReasoningTokens ?? "unknown"),
+      "Known cost: $"+total()+"; complete: "+report.telemetry.usageComplete, ...report.notes
     ].join("\n\n");
     await writeFile(join(dir,"report.md"),md,{mode:0o600});
     return report;
