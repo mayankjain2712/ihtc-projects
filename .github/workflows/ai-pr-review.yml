@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 15
     defaults:
       run:
-        working-directory: agentic-pdlc-framework/tools/ai-pr-review-factory
+        working-directory: pdlc-node-app/agentic-pdlc-framework/tools/ai-pr-review-factory
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,7 +29,7 @@ jobs:
         id: runtime
         working-directory: .
         run: |
-          tool=agentic-pdlc-framework/tools/ai-pr-review-factory/src
+          tool=pdlc-node-app/agentic-pdlc-framework/tools/ai-pr-review-factory/src
           if [[ -f "$tool/github-mcp.mjs" && -f "$tool/cli.ts" && -f "$tool/ci-checks.mjs" ]]; then
             echo "trusted=true" >> "$GITHUB_OUTPUT"
           fi
@@ -57,7 +57,7 @@ jobs:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           LIVE: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
           OPENROUTER_API_KEY: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENROUTER_API_KEY || '' }}
-          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL == 'auto' && 'openrouter/auto' || vars.OPENROUTER_MODEL }}
         run: |
           mode=mock
           if [[ "$LIVE" == true ]]; then mode=live; fi
@@ -81,5 +81,5 @@ jobs:
         if: always()
         with:
           name: ai-review-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
-          path: agentic-pdlc-framework/tools/ai-pr-review-factory/runs/review/report.*
+          path: pdlc-node-app/agentic-pdlc-framework/tools/ai-pr-review-factory/runs/review/report.*
           retention-days: 7
