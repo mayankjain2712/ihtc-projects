@@ -52,6 +52,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CI_JOB_NAMES: ${{ vars.PDLC_CI_JOB_NAMES }}
         run: node src/ci-checks.mjs
+      # Older base revisions read the limit only from factory.config.json.
+      - name: Apply environment limit to legacy review runtimes
+        if: steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+        env:
+          OPENROUTER_MAX_TOKENS: ${{ vars.OPENROUTER_MAX_TOKENS }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const file = 'factory.config.json'
+          const config = JSON.parse(readFileSync(file, 'utf8'))
+          if (Object.hasOwn(config, 'maxOutputTokens')) {
+            const limit = process.env.OPENROUTER_MAX_TOKENS?.trim()
+            if (!limit || !/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit))) {
+              throw Error('Set OPENROUTER_MAX_TOKENS to a positive integer')
+            }
+            config.maxOutputTokens = Number(limit)
+            writeFileSync(file, JSON.stringify(config))
+          }
+          JS
       - name: Run review and record verdict
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
