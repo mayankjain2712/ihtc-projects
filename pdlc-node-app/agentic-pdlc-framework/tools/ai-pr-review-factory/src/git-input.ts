@@ -1,0 +1,11 @@
+import { parseArgs } from "node:util";
+import { execFileSync } from "node:child_process";
+import { writeFileSync, readFileSync } from "node:fs";
+const {values}=parseArgs({options:{repo:{type:"string"},base:{type:"string"},head:{type:"string",default:"HEAD"},out:{type:"string"},requirements:{type:"string"}}});
+if(!values.repo||!values.base||!values.out) throw Error("Provide --repo --base --out [--head] [--requirements <text file>]");
+const git=(args:string[])=>execFileSync("git",["-C",values.repo!,...args],{encoding:"utf8",maxBuffer:8*1024*1024});
+const rev=(ref:string)=>git(["rev-parse","--verify","--end-of-options",ref+"^{commit}"]).trim();
+const base=rev(values.base), head=rev(values.head);
+const diff=git(["diff","--no-ext-diff","--no-textconv","--no-color","--no-renames",base+"..."+head,"--"]);
+writeFileSync(values.out,JSON.stringify({id:"local-"+head.slice(0,8),revision:head,diff,requirements:values.requirements?readFileSync(values.requirements,"utf8"):"",checks:{}},null,2),{flag:"wx",mode:0o600});
+console.log("Input written. Inspect and redact sensitive data before --live.");

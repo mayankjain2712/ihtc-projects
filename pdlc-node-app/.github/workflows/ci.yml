@@ -1,0 +1,29 @@
+name: Node CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    name: ${{ github.event_name == 'push' && matrix.check || format('PR {0}', matrix.check) }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [tests, lint, sast]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - if: matrix.check == 'tests'
+        run: npm run test:coverage && npm run test:pdlc
+      - if: matrix.check == 'lint'
+        run: npm run build
+      - if: matrix.check == 'sast'
+        run: npm run sast

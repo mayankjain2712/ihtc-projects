@@ -1,0 +1,158 @@
+---
+project:
+  name: pdlc-node-app
+  description: Node.js HTTP JSON API
+  domain: developer-tools
+  team:
+  owner:
+  status: active
+  detectedAt: '2026-12-24T08:44:46Z'
+tech:
+  primaryLanguage: JavaScript
+  languageVersion: ES2023
+  runtimeVersion: Node 24
+  framework: node:http
+  frameworkVersion: '24'
+  frameworkVariant: REST
+  packageManager: npm
+  packageManagerVersion: '12'
+  testFramework: node:test
+  e2eFramework: none
+  linter: ESLint
+  linterConfig: eslint.config.js
+  formatter: none
+  formatterConfig: none
+  typeChecker: tsc
+  styling: none
+  stateManagement: none
+  apiStyle: REST
+  databases: []
+  orm: none
+  ciCd: GitHub Actions
+  containerization: none
+  deployTarget: none
+  repositoryType: single
+  monorepoTool: none
+  additionalLanguages: []
+commands:
+  install: npm ci
+  dev: npm run dev
+  build: npm run build
+  start: npm start
+  test: npm test
+  testWatch: node --test --watch tests/*.test.js
+  testCoverage: npm run test:coverage
+  lint: npm run lint
+  lintFix: npm run lint -- --fix
+  typecheck: npm run typecheck
+  audit: npm audit
+  sast: npm run sast
+codingStandards:
+  maxFunctionLines: 10
+  maxCyclomaticComplexity: 8
+  maxFileLines: 300
+  maxClassMethods: 10
+  conventions:
+    componentStyle: functional
+    importStyle: named
+    namingConvention: camelCase
+    fileNaming: kebab-case
+    testStyle: separate-folder
+    organizationPattern: featureBased
+  patterns:
+  - Separate HTTP server construction and startup
+  prohibitedPatterns:
+  - Never log tokens or secrets
+testing:
+  coverageThresholds:
+    branches: 85
+    functions: 90
+    lines: 90
+  coverageExcludes:
+  - src/server.js
+  - tests/**
+  - agentic-pdlc-framework/**
+  e2e:
+    enabled: false
+    baseUrl: http://localhost:3000
+    headless: true
+integrations:
+  jira:
+    enabled: false
+    baseUrl: null
+    projectKey: null
+  git:
+    provider: github
+    owner:
+    repo: pdlc-node-app
+    defaultBranch: develop
+    mergeStrategy: squash
+    requireLinearHistory: true
+    requireSignedCommits: false
+    prTemplate:
+  monitoring:
+    enabled: false
+    provider:
+    dashboardUrl:
+    alertsSlackChannel:
+  confluence:
+    enabled: false
+    baseUrl: null
+    spaceKey: null
+    releaseNotesParent:
+    designDocsParent:
+    apiDocsParent:
+    healthDashboardPage:
+    adrParent:
+  notifications:
+    onDeployment: false
+    channel:
+    alertsChannel:
+deployment:
+  environments:
+    development:
+      url: http://localhost:3000
+      deployCommand:
+    staging:
+      url: null
+      deployCommand: null
+      autoDeployOnMerge: false
+      branch: main
+    production:
+      url: null
+      deployCommand: null
+      autoDeployOnMerge: false
+      branch: main
+      requireApproval: true
+  releaseStrategy: manual
+  versioningScheme: semver
+  changelogFormat: keepachangelog
+maintenance:
+  dependencyUpdateSchedule: monthly
+  securityAuditSchedule: weekly
+  techDebtReviewSchedule: monthly
+  licensing:
+    allowed:
+    - MIT
+    - Apache-2.0
+    - BSD-2-Clause
+    - BSD-3-Clause
+    - ISC
+    - CC0-1.0
+    restricted:
+    - GPL-2.0
+    - GPL-3.0
+    blocked:
+    - UNLICENSED
+    - UNKNOWN
+humanInLoop:
+  requirements:
+    approvalRequired: false
+  pullRequest:
+    minimumHumanApprovals: 1
+    requireAIReview: true
+    dismissStaleApprovals: true
+    allowAutoMerge: false
+    allowAIApproval: false
+  deployment:
+    productionApprovalRequired: true

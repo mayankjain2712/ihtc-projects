@@ -1,0 +1,159 @@
+# AI PR Review & Quality Gate Factory
+
+A runnable, dependency-free Node.js/TypeScript assessment prototype. Run locally without API credits in mock mode, or call OpenRouter with your choice of model in live mode.
+
+## Quick start (Mac/Linux)
+
+Requires **Node.js 22.18+** (Node 24 recommended). No external npm dependencies or build step; Node runs the erasable TypeScript directly.
+
+```bash
+cd ai-pr-review-factory
+node -v
+npm test
+npm run demo
+npm run eval
+```
+
+The risky demo intentionally exits 1 (FAIL): one blocker and one warning. The mock clean case is INCOMPLETE, not an AI approval. Reports are under `runs/<uuid>/report.md`, `report.json`, and `checkpoint.json`. Mock token and cost values are zero because no model is called.
+
+## Test with OpenRouter
+
+1. Create an API key at https://openrouter.ai/settings/keys. Prefer a dedicated key with a small provider-side credit limit.
+2. Copy the environment template:
+   ```bash
+   cp .env.example .env
+   ```
+3. Edit .env locally, using a currently available model ID from https://openrouter.ai/models:
+   ```dotenv
+   OPENROUTER_API_KEY=your-key-here
+   OPENROUTER_MODEL=your-selected-model-id
+   ```
+   Free models may be rate limited and may fail to return valid structured JSON. No specific free model is assumed to remain available.
+4. Run:
+   ```bash
+   npm run review -- --input examples/risky-pr.json --live --out runs/live-1
+   ```
+   Use a new output directory for another run, or omit --out to generate one. For a project with a completed checkpoint, use --resume as documented below.
+5. Inspect `runs/live-1/report.md` and `report.json`. If your model returns invalid JSON, incomplete output, or ungrounded evidence the associated agent is marked FAILED, rather than silently accepted.
+
+Live mode sends the input JSON (including source diff and requirements) and agent instructions to OpenRouter and its routing providers. Never use confidential client data, patient data, or production secrets without approval. Start with the synthetic fixtures. No API key is embedded here. Do not paste keys into chat.
+
+OpenRouter API documentation: https://openrouter.ai/docs/api-reference/chat-completion
+Usage documentation: https://openrouter.ai/docs/cookbook/administration/usage-accounting
+
+## Run against your own Git repository
+
+From the factory directory, generate a review input using two local commits:
+```bash
+node src/git-input.ts --repo /path/to/your/repo --base main --head HEAD --out my-pr.json
+# Inspect my-pr.json; remove confidential content or use a sanitized repo.
+npm run review -- --input my-pr.json --mock
+npm run review -- --input my-pr.json --live
+```
+Use master instead of main when appropriate. The adapter computes merge-base-to-head diff without shell interpolation or external diff commands. Optional `--requirements acceptance-criteria.txt` adds requirements. It does not fetch branches or modify repositories. Add trusted CI results to the `checks` map only after they actually run; do not mark checks PASS just to get a passing gate. The default checks are tests, lint and SAST.
+
+Input is intentionally a transport-neutral contract:
+```json
+{
+  "id": "PR-101",
+  "revision": "commit-sha",
+  "diff": "diff --git ...",
+  "requirements": "Text from a Jira ticket or other requirements source",
+  "checks": {"tests":"UNKNOWN","lint":"UNKNOWN","sast":"UNKNOWN"}
+}
+```
+
+Supported scope: standard unified textual diffs and findings on added source lines. Large diffs are rejected rather than silently shortened. Binary-only, deletion-only and quoted-path edge cases are not supported. Full repository context and test execution are not supplied to the LLM. Add trusted upstream artifacts via your adapter or expand the contract before a production rollout.
+
+## Architecture
+
+```text
+Local Git / external CI / external SDLC factory
+                  |
+        ReviewInput (JSON)
+                  |
+        Validation + bounded context
+                  |
+     Agent harness (orchestrator)
+       |   checkpoint before/after each call
+       |   per-call timeout + output cap
+       |   observed cost + request limit
+       |
+       +-- Code agent
+       +-- Security agent
+       +-- Architecture agent
+       +-- Testing agent
+       +-- Requirements agent
+       +-- Performance agent
+                  |
+     Evidence validation (exact added line)
+                  |
+   Deterministic quality gate + CI check results
+                  |
+     Markdown + JSON + human review
+```
+
+Agents are independent calls with the same read-only input and task-specific Markdown instructions. The shared skill defines the evidence and output contract. They run sequentially by design, so observed usage can be checked before another request; a parallel executor would need budget reservations and reconciliation. No agent has tools, shell execution, Git credentials, or write access. TypeScript validation and policy are enforced outside the model. The harness does not publish reviews or merge PRs.
+
+## Configure the factory
+
+Edit factory.config.json (or pass --config your-policy.json):
+- agents: select a subset of the six agent roles.
+- maxInputBytes: limit serialized user input, not exact tokens.
+- maxOutputTokens: requested generation limit per call.
+- maxCalls: total provider calls per run, persisted before calls.
+- maxObservedCostUsd: stop before a new call when accumulated known cost reaches this threshold. A single request may exceed it; unknown usage stops future calls. This is NOT an absolute spending cap. Use an OpenRouter key with a provider-side limit as additional protection.
+- timeoutMs: network request timeout.
+- requiredChecks: names of trusted CI results that must be PASS.
+
+OpenRouter response usage is recorded from provider-reported input/output tokens and charged cost, never from estimates by the model. Missing usage is treated as unknown. There is no automatic retry: a timed-out or interrupted call can have unknown billing, so the run stops safely. Start a new run only after checking provider activity.
+
+## Pluggable integration
+
+A host factory can call the API directly (using a Node version that supports TS imports):
+```ts
+import { review } from "./ai-pr-review-factory/src/factory.ts";
+import { OpenRouterProvider } from "./ai-pr-review-factory/src/provider.ts";
+
+const result = await review({
+  id: "PR-42",
+  revision: commitSha,
+  diff: unifiedDiff,
+  requirements: jiraAcceptanceCriteria,
+  checks: trustedCiResult
+}, { provider: new OpenRouterProvider() });
+
+if (result.gate.status !== "PASS") {
+  // Hold the downstream workflow for review.
+}
+```
+Implement the Provider interface in src/types.ts to support other model services. GitHub, GitLab, Bitbucket or Jira adapters can create the same ReviewInput without changing core review logic. CLI exit status: 0 PASS, 1 FAIL, 2 INCOMPLETE or execution error. A host can parse report.json rather than terminal output.
+
+## Quality gate
+
+- FAIL: an accepted BLOCKER finding or a failed required CI check.
+- INCOMPLETE: missing/failed agent, missing usage, unverified requirements or other reported gaps, missing mandatory CI evidence, mock mode, or cost threshold reached.
+- PASS: all configured agents complete, no blocker, no unresolved gaps, required checks PASS. This is only a recommendation within the provided scope, not formal proof. A human must assess findings, severity, and readiness.
+
+Exact evidence validation verifies a line exists, not that the model's interpretation is correct. Existing CI results are received from the caller and are not independently authenticated here. In production, connect only a trusted CI integration tied to the exact commit and enforce the gate externally.
+
+## Checkpoint and resume
+
+```bash
+npm run review -- --input examples/risky-pr.json --live --out runs/live-1 --resume
+```
+
+Completed agents are not rerun. Input, model, provider, policy and prompts must match the fingerprint. A run directory lock prevents concurrency. If a process was forcibly killed, verify it has stopped before removing its stale run.lock. If a call was in-flight, it is marked failed with unknown cost; the harness intentionally stops subsequent billable requests. Resume preserves evidence rather than claiming a successful recovery. Checkpoint files contain potentially sensitive source evidence; keep them private.
+
+## Evaluation
+
+```bash
+npm test
+npm run eval
+# Explicit paid/live evaluation; may perform up to 12 model requests:
+npm run eval -- --live
+```
+
+Two synthetic cases, expected defect locations and a clean negative case report precision/recall. This is a very small regression smoke set using agent+line matching, not a general quality benchmark. Expand to independently labelled cases before making quality claims or choosing a model.
+
+See docs/assessment.md for the demonstration plan and measurement template.

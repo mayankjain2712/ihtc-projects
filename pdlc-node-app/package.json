@@ -1,0 +1,30 @@
+{
+  "name": "pdlc-node-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/*.test.js",
+    "test:coverage": "node --experimental-test-coverage --test-coverage-include='src/app.js' --test-coverage-lines=90 --test-coverage-branches=85 --test-coverage-functions=90 --test tests/*.test.js",
+    "lint": "eslint src tests",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run lint && npm run typecheck",
+    "test:pdlc": "node --test agentic-pdlc-framework/install/*.test.mjs agentic-pdlc-framework/tools/ai-pr-review-factory/tests/*.test.ts",
+    "review:eval": "npm --prefix agentic-pdlc-framework/tools/ai-pr-review-factory run eval",
+    "verify": "npm run build && npm run sast && npm run test:coverage && npm run test:pdlc && npm run review:eval",
+    "sast": "eslint --config eslint.security.js --max-warnings=0 src"
+  },
+  "devDependencies": {
+    "@eslint/compat": "2.1.1",
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.10.9",
+    "eslint": "10.17.0",
+    "eslint-plugin-security": "3.0.1",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,70 @@
+import { execFileSync } from 'node:child_process'
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+
+const git = (...args) => execFileSync('git', args, { encoding:'utf8' }).trim()
+const mode = process.argv[2] ?? '--install'
+if (!['--check','--install','--stage'].includes(mode)) throw Error('Use --check, --install or --stage')
+process.chdir(git('rev-parse','--show-toplevel'))
+const remote = git('remote').split('\n').includes('origin') ? git('remote','get-url','origin') : ''
+const repo = remote.match(/^(?:https:\/\/(?:[^/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)\/?(?:\.git)?$/i)?.[1]
+if (!repo) {
+  console.log('Skipped AI PR workflow: no GitHub.com origin')
+  process.exit(0)
+}
+const workflow = '.github/workflows/ai-pr-review.yml'
+const template = new URL('.github/workflows/ai-pr-review.yml',import.meta.url)
+const tool = 'agentic-pdlc-framework/tools/ai-pr-review-factory/'
+const runtime = [
+  'package.json','factory.config.json','.gitignore','skills/review-contract.md',
+  ...['architecture','code','performance','requirements','security','testing'].map(a=>'agents/'+a+'.md'),
+  ...['cli.ts','ci-checks.mjs','diff.ts','factory.ts','github-mcp.mjs','provider.ts','types.ts','validation.ts'].map(f=>'src/'+f)
+].map(file=>tool+file)
+for (const path of ['.github',dirname(workflow),workflow]) {
+  if (lstatSync(path,{throwIfNoEntry:false})?.isSymbolicLink()) throw Error('Refusing symlink: '+path)
+}
+const tracked = new Set(git('ls-files','--',workflow,...runtime).split('\n'))
+const inHead = new Set(git('rev-parse','--revs-only','HEAD') ?
+  git('ls-tree','-r','--name-only','HEAD','--',workflow,...runtime).split('\n') : [])
+if (!existsSync(workflow) && existsSync('.github/workflows/ai-pr-review.yaml')) {
+  console.log('Preserved existing ai-pr-review.yaml')
+  process.exit(0)
+}
+if (existsSync(workflow) && !readFileSync(workflow).equals(readFileSync(template))) {
+  console.log('Preserved custom workflow. Verify manually:',workflow)
+  process.exit(0)
+}
+if (!existsSync(workflow)) {
+  if (tracked.has(workflow) || inHead.has(workflow)) {
+    throw Error('Workflow deletion detected. Resolve it before installation.')
+  }
+  if (mode === '--check') console.log('Workflow not yet installed')
+  else {
+    mkdirSync(dirname(workflow),{recursive:true})
+    copyFileSync(template,workflow,constants.COPYFILE_EXCL)
+    console.log('Installed',workflow)
+  }
+} else console.log('Workflow already installed')
+const pending = [workflow,...runtime].filter(file=>!tracked.has(file))
+if (mode === '--stage' && pending.length) {
+  for (const file of pending) {
+    if (!lstatSync(file).isFile()) throw Error('Expected regular file: '+file)
+    if (inHead.has(file)) throw Error('Resolve staged deletion: '+file)
+  }
+  git('add','--',...pending)
+  console.log('Staged new review files:',pending)
+}
+if (mode !== '--stage') {
+  const metadata = path => {
+    try {
+      return JSON.parse(execFileSync('gh',['api','repos/'+repo+'/actions/'+path],
+        { encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:8000 }))
+    } catch { return null }
+  }
+  const flag = metadata('variables/AI_PR_REVIEW_LIVE')
+  const model = metadata('variables/OPENROUTER_MODEL')
+  const key = metadata('secrets/OPENROUTER_API_KEY')
+  console.log(repo, 'Live flag:',flag?.value ?? 'unknown or unset',
+    'Model:',model?.value ? 'configured':'unknown or unset',
+    'Key metadata:',key?.name ? 'present':'unknown or unset')
+}

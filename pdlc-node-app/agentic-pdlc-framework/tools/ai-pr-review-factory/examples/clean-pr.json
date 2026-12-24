@@ -1,0 +1,7 @@
+{
+  "id":"demo-clean-102",
+  "revision":"demo-clean-v1",
+  "requirements":"GET /health returns an OK response.",
+  "diff":"diff --git a/src/health.js b/src/health.js\n--- /dev/null\n+++ b/src/health.js\n@@ -0,0 +1,3 @@\n+export function health(req, res) {\n+  return res.json({ status: 'ok' });\n+}",
+  "checks":{"tests":"UNKNOWN","lint":"UNKNOWN","sast":"UNKNOWN"}
+}

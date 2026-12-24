@@ -1,0 +1,14 @@
+{
+  "name": "ai-pr-review-factory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22.18"},
+  "exports": "./src/factory.ts",
+  "scripts": {
+    "demo": "node src/cli.ts --input examples/risky-pr.json --mock",
+    "review": "node --env-file-if-exists=.env src/cli.ts",
+    "test": "node --test tests/*.test.ts",
+    "eval": "node --env-file-if-exists=.env src/eval.ts"
+  }
+}

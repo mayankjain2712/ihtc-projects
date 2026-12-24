@@ -1,0 +1,85 @@
+name: AI PR review
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+
+permissions:
+  contents: read
+  checks: read
+  pull-requests: read
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: PDLC live AI review
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: agentic-pdlc-framework/tools/ai-pr-review-factory
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Detect base branch runtime
+        id: runtime
+        working-directory: .
+        run: |
+          tool=agentic-pdlc-framework/tools/ai-pr-review-factory/src
+          if [[ -f "$tool/github-mcp.mjs" && -f "$tool/cli.ts" && -f "$tool/ci-checks.mjs" ]]; then
+            echo "trusted=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Bootstrap first PR with mock review only
+        if: steps.runtime.outputs.trusted != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Read PR through GitHub MCP
+        env:
+          GITHUB_PERSONAL_ACCESS_TOKEN: ${{ github.token }}
+        run: node src/github-mcp.mjs
+      - name: Verify CI results for this head
+        if: steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_JOB_NAMES: ${{ vars.PDLC_CI_JOB_NAMES }}
+        run: node src/ci-checks.mjs
+      - name: Run review and record verdict
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          LIVE: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+          OPENROUTER_API_KEY: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENROUTER_API_KEY || '' }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
+        run: |
+          mode=mock
+          if [[ "$LIVE" == true ]]; then mode=live; fi
+          node src/cli.ts --input "$RUNNER_TEMP/input.json" "--$mode" --out runs/review || test -s runs/review/report.json
+          test -s runs/review/report.json || exit 2
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs'
+          import report from './runs/review/report.json' with { type: 'json' }
+          const { status, blockers, warnings, gaps } = report.gate
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+            `## PR review (${report.provider}) — ${status}\n\n${blockers} blockers, ${warnings} warnings, ${gaps.length} gaps. See the report artifact. INCOMPLETE is not approval.\n`)
+          const eligible = report.provider === 'openrouter' && status === 'PASS' &&
+            report.revision === process.env.EXPECTED_HEAD && report.agents.every(a => a.status === 'COMPLETE')
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, eligible
+            ? '\nAwaiting independent human review. No automatic merge.\n'
+            : '\nMerge blocked. Resolve findings or missing evidence and rerun.\n')
+          if (status === 'FAIL') process.exitCode = 1
+          else if (!eligible) process.exitCode = 2
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ai-review-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
+          path: agentic-pdlc-framework/tools/ai-pr-review-factory/runs/review/report.*
+          retention-days: 7

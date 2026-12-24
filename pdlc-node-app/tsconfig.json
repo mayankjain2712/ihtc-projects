@@ -1,0 +1,7 @@
+{
+  "compilerOptions": {
+    "allowJs": true, "checkJs": true, "strict": true, "noEmit": true,
+    "module": "NodeNext", "target": "ES2023", "lib": ["ES2023"], "types": ["node"]
+  },
+  "include": ["src", "tests"]
+}

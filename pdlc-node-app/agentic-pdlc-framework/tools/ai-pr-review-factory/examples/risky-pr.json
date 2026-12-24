@@ -1,0 +1,7 @@
+{
+  "id":"demo-risky-101",
+  "revision":"demo-risky-v1",
+  "requirements":"GET /users must return users by name using parameterized SQL.",
+  "diff":"diff --git a/src/users.js b/src/users.js\n--- a/src/users.js\n+++ b/src/users.js\n@@ -1,2 +1,5 @@\n export function users(req, res) {\n+  const result = db.query('SELECT * FROM users WHERE name=' + req.query.name);\n+  const options = JSON.parse(req.query.options);\n+  return res.json(result);\n }",
+  "checks":{"tests":"UNKNOWN","lint":"UNKNOWN","sast":"UNKNOWN"}
+}
