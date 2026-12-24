@@ -45,7 +45,7 @@ export async function review(input:ReviewInput, options:{provider:Provider; conf
   const prompts=Object.fromEntries(await Promise.all(config.agents.map(async a=>[a,await read(new URL("../agents/"+a+".md",import.meta.url))+"\n"+contract])));
   const provider=options.provider;
   const context=JSON.stringify(input);
-  const fingerprint=hash(JSON.stringify({input,config,prompts,provider:provider.id,model:provider.model,maxOutputTokens:provider.maxOutputTokens}));
+  const fingerprint=hash(JSON.stringify({input,config,prompts,provider:provider.id,model:provider.model,maxOutputTokens:provider.maxOutputTokens,timeoutMs:provider.timeoutMs}));
   const dir=resolve(options.runDir ?? join("runs",randomUUID()));
   await mkdir(dir,{recursive:true,mode:0o700});
   const lockPath=join(dir,"run.lock"), statePath=join(dir,"checkpoint.json");

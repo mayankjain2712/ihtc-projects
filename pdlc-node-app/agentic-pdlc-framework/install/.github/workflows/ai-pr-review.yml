@@ -16,7 +16,7 @@ jobs:
   review:
     name: PDLC live AI review
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: agentic-pdlc-framework/tools/ai-pr-review-factory
@@ -57,6 +57,7 @@ jobs:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           LIVE: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
           OPENROUTER_API_KEY: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENROUTER_API_KEY || '' }}
+          OPENROUTER_TIMEOUT_MS: ${{ vars.OPENROUTER_TIMEOUT_MS }}
           OPENROUTER_MAX_TOKENS: ${{ vars.OPENROUTER_MAX_TOKENS }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
         run: |

@@ -174,6 +174,7 @@ Secrets and variables → Actions in the target repository.
 | --- | --- | --- |
 | Secret | OPENROUTER_API_KEY | Dedicated key with a spending limit |
 | Variable | OPENROUTER_MODEL | Approved model ID |
+| Variable | OPENROUTER_TIMEOUT_MS | Required timeout per request in milliseconds |
 | Variable | OPENROUTER_MAX_TOKENS | Required positive integer per live request |
 | Variable | AI_PR_REVIEW_LIVE | true |
 

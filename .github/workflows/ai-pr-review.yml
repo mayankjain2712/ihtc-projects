@@ -16,7 +16,7 @@ jobs:
   review:
     name: PDLC live AI review
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: pdlc-node-app/agentic-pdlc-framework/tools/ai-pr-review-factory
@@ -52,30 +52,39 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CI_JOB_NAMES: ${{ vars.PDLC_CI_JOB_NAMES }}
         run: node src/ci-checks.mjs
-      # Older base revisions read the limit only from factory.config.json.
-      - name: Apply environment limit to legacy review runtimes
+      # Older base revisions read limits only from factory.config.json.
+      - name: Apply environment limits to legacy review runtimes
         if: steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
         env:
+          OPENROUTER_TIMEOUT_MS: ${{ vars.OPENROUTER_TIMEOUT_MS }}
           OPENROUTER_MAX_TOKENS: ${{ vars.OPENROUTER_MAX_TOKENS }}
         run: |
           node --input-type=module <<'JS'
           import { readFileSync, writeFileSync } from 'node:fs'
           const file = 'factory.config.json'
           const config = JSON.parse(readFileSync(file, 'utf8'))
+          if (Object.hasOwn(config, 'timeoutMs')) {
+            const timeout = process.env.OPENROUTER_TIMEOUT_MS?.trim()
+            if (!timeout || !/^[1-9]\d*$/.test(timeout) || Number(timeout) > 2 ** 31 - 1) {
+              throw Error('Invalid OPENROUTER_TIMEOUT_MS')
+            }
+            config.timeoutMs = Number(timeout)
+          }
           if (Object.hasOwn(config, 'maxOutputTokens')) {
             const limit = process.env.OPENROUTER_MAX_TOKENS?.trim()
             if (!limit || !/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit))) {
               throw Error('Set OPENROUTER_MAX_TOKENS to a positive integer')
             }
             config.maxOutputTokens = Number(limit)
-            writeFileSync(file, JSON.stringify(config))
           }
+          writeFileSync(file, JSON.stringify(config))
           JS
       - name: Run review and record verdict
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           LIVE: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
           OPENROUTER_API_KEY: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENROUTER_API_KEY || '' }}
+          OPENROUTER_TIMEOUT_MS: ${{ vars.OPENROUTER_TIMEOUT_MS }}
           OPENROUTER_MAX_TOKENS: ${{ vars.OPENROUTER_MAX_TOKENS }}
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL == 'auto' && 'openrouter/auto' || vars.OPENROUTER_MODEL }}
         run: |

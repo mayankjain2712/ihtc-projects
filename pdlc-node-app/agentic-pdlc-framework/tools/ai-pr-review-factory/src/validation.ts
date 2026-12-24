@@ -9,7 +9,7 @@ export function validate(input: ReviewInput, config: Config) {
   if (input.requirements !== undefined && typeof input.requirements !== "string") throw Error("requirements must be text");
   if (input.checks !== undefined && (!object(input.checks) || Object.values(input.checks).some(v=>!["PASS","FAIL","UNKNOWN"].includes(String(v))))) throw Error("Invalid checks");
   if (!Array.isArray(config.agents) || !config.agents.length || new Set(config.agents).size !== config.agents.length || config.agents.some(a=>!agents.includes(a))) throw Error("Invalid agents");
-  for (const k of ["maxInputBytes","maxCalls","timeoutMs"] as const) if (!Number.isSafeInteger(config[k]) || config[k] <= 0) throw Error("Invalid "+k);
+  for (const k of ["maxInputBytes","maxCalls"] as const) if (!Number.isSafeInteger(config[k]) || config[k] <= 0) throw Error("Invalid "+k);
   if (!Number.isFinite(config.maxObservedCostUsd) || config.maxObservedCostUsd <= 0) throw Error("Invalid budget");
   if (!Array.isArray(config.requiredChecks) || config.requiredChecks.some(x=>!nonempty(x)) || !config.requiredChecks.length) throw Error("Invalid requiredChecks");
   if (Buffer.byteLength(JSON.stringify(input)) > config.maxInputBytes) throw Error("Input exceeds configured context byte limit; review a smaller PR instead of silently truncating it");

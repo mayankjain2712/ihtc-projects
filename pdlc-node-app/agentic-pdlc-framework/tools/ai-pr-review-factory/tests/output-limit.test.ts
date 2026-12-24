@@ -4,6 +4,11 @@ import { OpenRouterProvider } from "../src/provider.ts";
 import { defaultConfig } from "../src/factory.ts";
 
 test("OpenRouter requires a valid environment limit and sends it as max_tokens", async t => {
+  const timeout = process.env.OPENROUTER_TIMEOUT_MS;
+  t.after(() => {
+    if (timeout === undefined) delete process.env.OPENROUTER_TIMEOUT_MS;
+    else process.env.OPENROUTER_TIMEOUT_MS = timeout;
+  });
   const original = process.env.OPENROUTER_MAX_TOKENS;
   t.after(() => {
     if (original === undefined) delete process.env.OPENROUTER_MAX_TOKENS;
@@ -22,5 +27,14 @@ test("OpenRouter requires a valid environment limit and sends it as max_tokens",
     return Response.json({});
   });
   process.env.OPENROUTER_MAX_TOKENS = "4321";
+  delete process.env.OPENROUTER_TIMEOUT_MS;
+  assert.throws(create, /OPENROUTER_TIMEOUT_MS/);
+  for (const invalid of ["", "0", "-1", "1.2", "10ms", "2147483648"]) {
+    process.env.OPENROUTER_TIMEOUT_MS = invalid;
+    assert.throws(create, /OPENROUTER_TIMEOUT_MS/);
+  }
+  process.env.OPENROUTER_TIMEOUT_MS = "123456";
+  const timer = t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
   await create().review({agent:"code", system:"", context:"", config});
+  assert.deepEqual(timer.mock.calls[0].arguments, [123456]);
 });

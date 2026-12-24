@@ -28,6 +28,7 @@ The risky demo intentionally exits 1 (FAIL): one blocker and one warning. The mo
    OPENROUTER_API_KEY=your-key-here
    OPENROUTER_MODEL=your-selected-model-id
    OPENROUTER_MAX_TOKENS=8192
+   OPENROUTER_TIMEOUT_MS=180000
    ```
    Free models may be rate limited and may fail to return valid structured JSON. No specific free model is assumed to remain available.
 4. Run:
@@ -104,7 +105,7 @@ Edit factory.config.json (or pass --config your-policy.json):
 - Set the per-call output limit in OPENROUTER_MAX_TOKENS. Live reviews require a positive integer even with --config. Mock reviews need no environment settings.
 - maxCalls: total provider calls per run, persisted before calls.
 - maxObservedCostUsd: stop before a new call when accumulated known cost reaches this threshold. A single request may exceed it; unknown usage stops future calls. This is NOT an absolute spending cap. Use an OpenRouter key with a provider-side limit as additional protection.
-- timeoutMs: network request timeout.
+- OPENROUTER_TIMEOUT_MS is required for live reviews. Set it in the environment in milliseconds per request (1 to 2147483647).
 - requiredChecks: names of trusted CI results that must be PASS.
 
 OpenRouter response usage is recorded from provider-reported input/output tokens and charged cost, never from estimates by the model. Missing usage is treated as unknown. There is no automatic retry: a timed-out or interrupted call can have unknown billing, so the run stops safely. Start a new run only after checking provider activity.

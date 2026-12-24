@@ -3,6 +3,5 @@
   "maxInputBytes": 60000,
   "maxCalls": 6,
   "maxObservedCostUsd": 0.30,
-  "timeoutMs": 90000,
   "requiredChecks": ["tests", "lint", "sast"]
 }
