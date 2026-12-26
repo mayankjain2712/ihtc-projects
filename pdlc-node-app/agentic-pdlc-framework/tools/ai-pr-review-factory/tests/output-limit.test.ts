@@ -4,6 +4,12 @@ import { OpenRouterProvider } from "../src/provider.ts";
 import { defaultConfig } from "../src/factory.ts";
 
 test("OpenRouter requires a valid environment limit and sends it as max_tokens", async t => {
+  const budget = process.env.OPENROUTER_REVIEW_MAX_TOKENS;
+  delete process.env.OPENROUTER_REVIEW_MAX_TOKENS;
+  t.after(() => {
+    if (budget === undefined) delete process.env.OPENROUTER_REVIEW_MAX_TOKENS;
+    else process.env.OPENROUTER_REVIEW_MAX_TOKENS = budget;
+  });
   const timeout = process.env.OPENROUTER_TIMEOUT_MS;
   t.after(() => {
     if (timeout === undefined) delete process.env.OPENROUTER_TIMEOUT_MS;

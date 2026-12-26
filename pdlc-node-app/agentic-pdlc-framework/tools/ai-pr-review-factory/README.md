@@ -99,7 +99,7 @@ Agents are independent calls with the same read-only input and task-specific Mar
 
 ## Live review token usage
 
-Each OpenRouter reviewer receives all diff hunks and requirements. The harness removes repeated Git headers, keeps CI checks and revision metadata local, and labels added lines with a numeric reference. The model returns that reference and an exact source excerpt. The harness resolves the path and line locally and checks the excerpt against the original diff. A mismatched reference fails the review.
+Each OpenRouter reviewer receives all diff hunks and requirements. The harness removes repeated Git headers, keeps CI checks and revision metadata local, and labels added lines with a numeric reference. The model returns that reference and an exact source excerpt. The harness resolves the path and line locally and checks the excerpt against the original diff. An exact copy of the annotated line is accepted only after matching its reference and source. The validator never searches other lines for a replacement. A failed citation leaves the review incomplete unless corrected. Verified findings, including blockers, remain in the report. Rejection diagnostics identify the finding number and available numeric references without saving the rejected quote.
 
 Live requests use a strict JSON schema and request low reasoning effort. Use a model that supports structured outputs. Reasoning controls depend on model support. The report includes provider-reported reasoning tokens within the output count. If a breakdown is unavailable the aggregate reasoning and non-reasoning counts are null. The harness never stores reasoning text.
 
@@ -116,7 +116,11 @@ Edit factory.config.json (or pass --config your-policy.json):
 - OPENROUTER_TIMEOUT_MS is required for live reviews. Set it in the environment in milliseconds per request (1 to 2147483647).
 - requiredChecks: names of trusted CI results that must be PASS.
 
-OpenRouter response usage is recorded from provider-reported input/output tokens and charged cost, never from estimates by the model. Missing usage is treated as unknown. There is no automatic retry: a timed-out or interrupted call can have unknown billing, so the run stops safely. Start a new run only after checking provider activity.
+OpenRouter response usage is recorded from provider-reported input/output tokens and charged cost, never from estimates by the model. Missing usage is treated as unknown. A timeout or interrupted call with unknown billing stops the run. Check provider activity before starting a new run.
+
+### Testing citation correction
+
+The default six-call policy reserves every call for a mandatory review. To permit one extra testing citation correction, set `maxCalls` to 7 in a custom policy. The factory considers this only after all primary reviews, with known usage and enough remaining input, output and request budget, below the observed cost threshold. The retry must return every rejected finding in order with the same rule, message and severity and valid evidence. It cannot remove a prior blocker or gap. Reports record correction usage separately and include it in totals. Rejected model content is kept in memory only, so resuming a checkpoint never replays a missed or interrupted correction.
 
 ## Pluggable integration
 

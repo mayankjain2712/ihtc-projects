@@ -16,30 +16,75 @@ export function validate(input: ReviewInput, config: Config) {
   if (!addedLines(input.diff).length) throw Error("No added lines supported by this review engine");
 }
 
-function resolveReference(item: unknown, lines: ReturnType<typeof addedLines>) {
-  if (!object(item) || !Number.isSafeInteger(item.ref) ||
-      Object.keys(item).some(key=>!["ref","severity","ruleId","evidence","message","recommendation"].includes(key))) {
-    throw Error("Invalid finding reference");
+export type Correction = Pick<Finding,"ruleId"|"severity"|"message">;
+type Lines = ReturnType<typeof addedLines>;
+
+function locate(item: Record<string,unknown>, lines: Lines, compact: boolean) {
+  if (compact) {
+    if (!Number.isSafeInteger(item.ref)) throw Error("invalid reference");
+    const source = lines[Number(item.ref)-1];
+    if (!source) throw Error(`ref ${item.ref} unknown added line`);
+    return source;
   }
-  const source = lines[Number(item.ref)-1];
-  if (!source || !nonempty(item.evidence) || !source.text.includes(item.evidence.trim())) {
-    throw Error("Finding evidence does not match added diff line");
-  }
-  return {...item, file:source.file, line:source.line};
+  if (!nonempty(item.file) || !Number.isSafeInteger(item.line)) throw Error("invalid file or line");
+  const source = lines.find(l=>l.file===item.file && l.line===item.line);
+  if (!source) throw Error(`line ${item.line} unknown file or added line for evidence`);
+  return source;
 }
 
-export function parseFindings(raw: string, agent: Agent, diff: string, compact = false): {findings: Finding[]; gaps: string[]} {
-  const body = JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i,"").replace(/\s*\x60\x60\x60$/,""));
+function excerpt(raw: string, source: Lines[number], ref?: number) {
+  const quote = raw.trim();
+  if (source.text.includes(quote)) return quote;
+  // Only strip our own annotation from an exact copy of the same numbered line.
+  if (ref !== undefined && source.text.trim() && quote === ("+"+ref+" "+source.text).trim()) {
+    return source.text.trim();
+  }
+  const label = ref === undefined ? "" : `ref ${ref}, `;
+  throw Error(`${label}line ${source.line} evidence does not match the added line`);
+}
+
+const fields = ["ruleId","evidence","message","recommendation"];
+function validItem(item:unknown, compact:boolean): item is Record<string,unknown> & Omit<Finding,"agent"|"file"|"line"> {
+  return object(item) && ["BLOCKER","WARNING","SUGGESTION"].includes(item.severity as string)
+    && fields.every(k=>nonempty(item[k]))
+    && (!compact || Object.keys(item).every(k=>["ref","severity",...fields].includes(k)));
+}
+
+function readBody(raw:string) {
+  let body:unknown;
+  try { body=JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i,"").replace(/\s*\x60\x60\x60$/,"")); }
+  catch { throw Error("Invalid review JSON"); }
   if (!object(body) || !Array.isArray(body.findings) || !Array.isArray(body.gaps) || body.gaps.some(x=>!nonempty(x))) throw Error("Expected findings and gaps arrays");
   if (body.findings.length > 30 || body.gaps.length > 30) throw Error("Too many findings or gaps");
-  const lines = addedLines(diff);
-  const findings: Finding[] = [];
-  if (compact && Object.keys(body).length !== 2) throw Error("Unexpected review fields");
-  for (const item of body.findings) {
-    const f = compact ? resolveReference(item,lines) : item;
-    if (!object(f) || !["BLOCKER","WARNING","SUGGESTION"].includes(f.severity as string) || !["ruleId","file","evidence","message","recommendation"].every(k=>nonempty(f[k])) || !Number.isSafeInteger(f.line) || Number(f.line)<1) throw Error("Invalid finding structure");
-    if (!compact && !lines.some(l=>l.file===f.file && l.line===f.line && l.text.includes(String(f.evidence).trim()))) throw Error("Finding evidence does not match added diff line");
-    findings.push({agent, severity:f.severity,ruleId:f.ruleId,file:f.file,line:f.line,evidence:f.evidence,message:f.message,recommendation:f.recommendation} as Finding);
+  return {items:body.findings as unknown[], gaps:body.gaps as string[], extra:Object.keys(body).length !== 2};
+}
+
+export function inspectFindings(raw:string, agent:Agent, diff:string, compact=false) {
+  const {items,gaps,extra}=readBody(raw);
+  if (compact && extra) throw Error("Unexpected review fields");
+  const lines=addedLines(diff);
+  const findings:Finding[]=[], problems:string[]=[], corrections:Correction[]=[];
+  for (const [index,item] of items.entries()) {
+    const label = "Finding "+(index+1);
+    if (!validItem(item,compact)) {
+      problems.push(label+" invalid finding structure");
+      continue;
+    }
+    const {ruleId,severity,message,recommendation}=item;
+    try {
+      const source=locate(item,lines,compact);
+      const evidence=excerpt(item.evidence,source,compact ? Number(item.ref) : undefined);
+      findings.push({agent,ruleId,severity,message,recommendation,evidence,file:source.file,line:source.line});
+    } catch (error) {
+      problems.push(label+" "+(error instanceof Error ? error.message : "invalid evidence"));
+      corrections.push({ruleId,severity,message});
+    }
   }
-  return {findings,gaps:body.gaps as string[]};
+  return {findings,gaps,problems,corrections};
+}
+
+export function parseFindings(raw:string, agent:Agent, diff:string, compact=false) {
+  const {findings,gaps,problems}=inspectFindings(raw,agent,diff,compact);
+  if (problems.length) throw Error(problems.join(". "));
+  return {findings,gaps};
 }
