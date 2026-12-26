@@ -95,3 +95,54 @@ test("agent caps cannot increase shared output budgets and overruns block PASS",
   assert.ok(result.gate.gaps.includes("Provider exceeded agent output cap"));
   await assert.rejects(review(input,{provider:capped,config:{...config,agentOutputTokens:{code:0}}}),/Invalid agentOutputTokens/);
 });
+
+test("summary-only packets, docs ownership, workflow and git metadata",()=>{
+  const docs=file("README.md",Array(80).fill("details"))
+  const raw=file(".github/workflows/ci.yml",["on: push"])+
+    "diff --git a/a b/b\nrename from a\nrename to b\n"+
+    "diff --git a/c b/c\nold mode 100644\nnew mode 100755\n"+
+    "diff --git a/d b/d\nBinary files a/d and b/d differ\n"
+  const plan=buildPackets({...input,diff:raw+docs},config,true)
+  for (const [agent,p] of plan.packets) assert.equal(p.diff,agent==="performance"?raw:raw+docs)
+  const agents=config.agents.filter(a=>a!=="requirements")
+  assert.equal(buildPackets({...input,diff:docs},{...config,agents},true).packets.get("performance")!.diff,docs)
+  assert.equal(buildPackets({...input,diff:lock},config,true).packets.get("testing")!.diff,"")
+})
+
+test("offline plan matches routed bytes, byte limit and checkpoint identity",async()=>{
+  const runDir=await dir(), path=join(runDir,"input.json")
+  const {writeFile}=await import("node:fs/promises")
+  const {execFileSync}=await import("node:child_process")
+  const {fileURLToPath}=await import("node:url")
+  await writeFile(path,JSON.stringify(input))
+  const plan=JSON.parse(execFileSync(process.execPath,[fileURLToPath(new URL("../src/plan.ts",import.meta.url)),path],{env:{},encoding:"utf8"}))
+  const result=await review(input,{provider,runDir})
+  assert.deepEqual(plan.bytes,result.telemetry.contextBytes)
+  assert.equal(plan.plannedBytes,result.telemetry.plannedBytes)
+  const full=buildPackets(input,config,true).fullBytes
+  assert.doesNotThrow(()=>buildPackets(input,{...config,maxInputBytes:full},true))
+  assert.throws(()=>buildPackets(input,{...config,maxInputBytes:full-1},true))
+  await assert.rejects(review(input,{config:{...config,routeContext:false},provider,runDir,resume:true}),/matching/)
+  await assert.rejects(review({...input,requirements:"changed"},{provider,runDir,resume:true}),/matching/)
+})
+
+test("testing retry retains routed refs and output cap",async()=>{
+  const seen:string[]=[]
+  const stub:Provider={...provider,async review(args){
+    const response=await provider.review({...args,agent:"testing"})
+    if(args.agent==="testing"){
+      assert.equal(args.outputLimit,9)
+      seen.push(args.context.split("\nRejected findings")[0])
+      const finding={ref:1,severity:"WARNING",ruleId:"test",message:"Check",recommendation:"Test",
+        evidence:seen.length===1?"sha512":"run()"}
+      response.text=JSON.stringify({findings:[finding],gaps:[]})
+    }
+    return response
+  }}
+  const report=await review(input,{provider:stub,runDir:await dir(),config:{...config,maxCalls:7,agentOutputTokens:{testing:9}}})
+  assert.equal(report.gate.status,"PASS")
+  assert.equal(seen.length,2)
+  assert.equal(seen[0],seen[1])
+  assert.ok(!seen[0].includes("sha512"))
+  assert.equal(report.gate.findings[0].file,"app/src/main.js")
+})

@@ -20,7 +20,9 @@ export function validate(input: ReviewInput, config: Config) {
   for (const k of ["maxInputBytes","maxCalls"] as const) if (!Number.isSafeInteger(config[k]) || config[k] <= 0) throw Error("Invalid "+k);
   if (!Number.isFinite(config.maxObservedCostUsd) || config.maxObservedCostUsd <= 0) throw Error("Invalid budget");
   if (!Array.isArray(config.requiredChecks) || config.requiredChecks.some(x=>!nonempty(x)) || !config.requiredChecks.length) throw Error("Invalid requiredChecks");
-  if (Buffer.byteLength(JSON.stringify(input)) > config.maxInputBytes) throw Error("Input exceeds configured context byte limit; review a smaller PR instead of silently truncating it");
+  const {sources=[],...original}=input;
+  if (sources.length>20 || sources.reduce((n,s)=>n+Buffer.byteLength(s.text),0)>12000) throw Error("Reference source limit exceeded");
+  if (Buffer.byteLength(JSON.stringify(original)) > config.maxInputBytes) throw Error("Input exceeds configured context byte limit; review a smaller PR instead of silently truncating it");
   if (!addedLines(input.diff).length) throw Error("No added lines supported by this review engine");
 }
 

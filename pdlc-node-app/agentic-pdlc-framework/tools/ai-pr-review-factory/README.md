@@ -95,19 +95,13 @@ Local Git / external CI / external SDLC factory
      Markdown + JSON + human review
 ```
 
-Agents are independent calls with read-only context and task-specific Markdown instructions. The shared skill defines the evidence and output contract. They run sequentially by design, so observed usage can be checked before another request; a parallel executor would need budget reservations and reconciliation. No agent has tools, shell execution, Git credentials, or write access. TypeScript validation and policy are enforced outside the model. The harness does not publish reviews or merge PRs.
+Reviewers run sequentially with read-only context. The factory enforces policies locally and cannot approve or merge.
 
 ## Live review token usage
 
-Run `npm run plan -- input.json` in the factory directory for an offline size comparison. No provider, API key or paid requests are needed. The output lists each agent’s planned context bytes and summarized paths. The baseline uses the same revision, required CI states and requirements with the whole compact diff. Counts exclude system instructions, schemas and retries. Check the live usage report for actual tokens and costs.
+Run `npm run plan -- input.json` offline to compare planned context bytes with full context. Counts exclude instructions, schemas and retries. With `routeContext` enabled, security keeps every file. Other agents summarize lockfiles. Architecture and performance summarize tests, and performance summarizes README and changelog edits. Without a responsible reviewer, files stay visible. Only added lines in each reviewer’s own diff are valid citations. Set `routeContext` to false for full diffs.
 
-With `routeContext: true`, security gets all changed files. Other reviewers get changed-line counts for npm lockfiles, including version, integrity, install-script and nonstandard source lines. These counts describe changed text, not validation of package contents. Architecture and performance summarize test files. Performance also summarizes README and changelog edits. Application code, manifests, workflows, deletions and unknown formats remain visible. If a responsible reviewer is disabled, the corresponding files remain visible to everyone. Set `routeContext: false` to restore full context. Mock providers keep the original input. The full input limit still applies before routing.
-
-A failed mandatory check stops live calls and fails the gate. Unknown checks still prevent PASS. The CI adapter supplies check states for the head revision. Local inputs are caller assertions. No model may override these states. All configured reviewers remain mandatory. Checkpoint reuse requires an exact fingerprint match including the routed context.
-
-The optional `agentOutputTokens` map (for example `{"code":8000,"testing":12000}`) limits each named reviewer per request, including citation retries. The lower of the configured cap, provider limit and remaining share applies. Start with measured output distributions because truncation prevents PASS.
-
-Each agent receives its own numbered diff. The harness removes repeated Git headers and labels added lines with a numeric reference. The model returns that reference and an exact source excerpt. The harness resolves the path and line locally and checks the excerpt against the original diff. An exact copy of the annotated line is accepted only after matching its reference and source. The validator never searches other lines for a replacement. A failed citation leaves the review incomplete unless corrected. Verified findings, including blockers, remain in the report. Rejection diagnostics identify the finding number and available numeric references without saving the rejected quote.
+Failed mandatory checks stop live calls. Unknown checks prevent PASS. Optional `agentOutputTokens` caps also apply to retries, within provider and shared budgets. The default observed cost threshold is $0.50. A request can overshoot it.
 
 Live requests use a strict JSON schema and request low reasoning effort. Use a model that supports structured outputs. Reasoning controls depend on model support. The report includes provider-reported reasoning tokens within the output count. If a breakdown is unavailable the aggregate reasoning and non-reasoning counts are null. The harness never stores reasoning text.
 
@@ -180,10 +174,8 @@ Two synthetic cases, expected defect locations and a clean negative case report 
 
 See docs/assessment.md for the demonstration plan and measurement template.
 
-### Evidence in live GitHub reviews
+### GitHub evidence
 
-The CI adapter records GitHub Actions check IDs for the exact head SHA. For coverage it requires a successful tests check, the same Node CI workflow as the trusted checkout and a recognized coverage command from the head manifest. A pass establishes the configured thresholds for the reported source scope (90% lines, 85% branches, 90% functions). It does not provide measured percentages or per-change coverage. Changes to the workflow or an unrecognized command require independent verification and leave the review incomplete. Local JSON inputs are caller assertions.
+The adapter checks the head SHA, job IDs, successful tests, unchanged CI workflow and recognized coverage command. Thresholds apply to the reported scope only. Local inputs are caller assertions. Mandatory gaps block PASS. Optional advisories remain visible.
 
-The adapter may send up to 12,000 bytes of imported base source to the review provider. Only regular Git blobs under the app and factory source roots are eligible. The selection ignores changed files and stops at the input limit. Reviewers can use these references for context only. Citations must still match added diff lines.
-
-Optional recommendations appear under advisories. Missing required proof stays in gaps and blocks PASS. CI, coverage, failed reviewers, budgets and citation validation are enforced separately from model recommendations.
+Up to 12 KB of trusted base references may accompany the diff within the input limit. These include imported source blobs and selected review workflow, provider and validator excerpts. They cannot serve as head evidence or citations.

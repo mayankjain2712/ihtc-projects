@@ -50,8 +50,8 @@ export function buildPackets(input:ReviewInput, config:Config, compact:boolean) 
     if (!compact) return context;
     for (const source of input.sources ?? []) {
       const name=source.path.split("/").at(-1)!;
-      if (!diff.includes("/"+name)) continue;
-      const extra="\nBase reference only (no citation refs): "+source.path+"\n"+source.text;
+      if (!source.path.startsWith(".github/workflows/") && !diff.includes("/"+name)) continue;
+      const extra="\nBase excerpt only (no citation refs): "+source.path+"\n"+source.text;
       if (Buffer.byteLength(context+extra)<=config.maxInputBytes) context+=extra;
     }
     return context;

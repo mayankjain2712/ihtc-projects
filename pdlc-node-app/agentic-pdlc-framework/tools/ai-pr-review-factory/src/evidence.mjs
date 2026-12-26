@@ -23,12 +23,27 @@ export function relatedSources(diff, read, limit = 12000) {
     }
   }
   const result = []
-  for (const path of [...candidates].slice(0,16)) {
-    if (changed.has(path)) continue
-    const text = read(path)
-    if (!text || text.includes('\0') || Buffer.byteLength(text)>limit) continue
+  function include(path,text) {
+    if (!text || text.includes('\0') || Buffer.byteLength(text)>limit) return
     limit -= Buffer.byteLength(text)
     result.push({path,text})
+  }
+  if ([...changed].some(path=>path.startsWith(factory) || path.startsWith('.github/workflows/'))) {
+    const workflow='.github/workflows/ai-pr-review.yml'
+    const yaml=read(workflow) || ''
+    // Only selected base lines, never resolved credentials or arbitrary workflow paths.
+    include(workflow,[...new Set(yaml.split('\n').filter(line=>
+      /contents: read|checks: read|working-directory:|checkout@|ref: |persist-credentials:|^ +if: steps.runtime|node src\/ci-checks|human review/.test(line)
+    ))].join('\n'))
+    const provider=factory+'src/provider.ts'
+    include(provider,read(provider)?.match(/^ +max_tokens:.*$/m)?.[0])
+    const validator=factory+'src/validation.ts'
+    include(validator,read(validator)?.match(/^function locate\([\s\S]*?^}/m)?.[0])
+    candidates.add(factory+'src/diff.ts')
+  }
+  for (const path of [...candidates].slice(0,16)) {
+    if (changed.has(path)) continue
+    include(path,read(path))
   }
   return result
 }

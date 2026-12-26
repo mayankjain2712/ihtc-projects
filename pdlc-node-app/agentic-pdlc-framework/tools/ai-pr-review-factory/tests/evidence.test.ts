@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdir,symlink,writeFile,mkdtemp,readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { relatedSources, coverageEvidence } from '../src/evidence.mjs'
+import { baseSources,relatedSources, coverageEvidence } from '../src/evidence.mjs'
 import { review, defaultConfig } from '../src/factory.ts'
 import { buildPackets } from '../src/context.ts'
 import { parseFindings } from '../src/validation.ts'
@@ -55,6 +55,8 @@ async function run(data:ReviewInput,gaps:string[]=[]) {
 }
 
 test('optional suggestions stay visible while mandatory gaps, unknown coverage and stale CI block',async()=>{
+  const unknown=await run({...input,checks:{...checks,lint:'UNKNOWN'}})
+  assert.equal(unknown.status,'INCOMPLETE')
   const pass=await run(input)
   assert.equal(pass.status,'PASS')
   assert.ok(pass.advisories.includes('testing: Optional example'))
@@ -62,4 +64,47 @@ test('optional suggestions stay visible while mandatory gaps, unknown coverage a
   assert.equal((await run({...input,ci:{...ci,coverage:null}})).status,'INCOMPLETE')
   assert.equal((await run({...input,ci:{...ci,ids:{...ci.ids,tests:null}}})).status,'INCOMPLETE')
   await assert.rejects(run({...input,revision:'other'}),/Stale CI/)
+})
+
+test('base checkout accepts regular blobs only at the pinned revision',async()=>{
+  const {execFileSync}=await import('node:child_process')
+  const cwd=process.cwd(),repo=await mkdtemp(join(tmpdir(),'base-'))
+  const git=(...args:string[])=>execFileSync('git',args,{cwd:repo,encoding:'utf8'}).trim()
+  const src=join(repo,'pdlc-node-app/src')
+  await mkdir(src,{recursive:true})
+  const calc=join(src,'calc.js')
+  await writeFile(calc,'base')
+  git('init','-q')
+  git('add','.')
+  const base=git('write-tree')
+  await mkdir(join(src,'dir.js'))
+  await writeFile(join(src,'dir.js/file'),'data')
+  await symlink('calc.js',join(src,'link.js'))
+  git('add','.')
+  const tree=git('write-tree')
+  await writeFile(calc,'modified')
+  try {
+    process.chdir(repo)
+    assert.equal(baseSources(diff,base)[0].text,'base')
+    assert.deepEqual(baseSources(diff.replace('calc.js','link.js'),tree),[])
+    assert.deepEqual(baseSources(diff.replace('calc.js','dir.js'),tree),[])
+    assert.deepEqual(baseSources(diff,'HEAD'),[])
+  } finally {process.chdir(cwd)}
+})
+
+test('framework packets include only bounded trusted excerpts outside citation refs',async()=>{
+  const yaml=await readFile(new URL('../../../../../.github/workflows/ai-pr-review.yml',import.meta.url),'utf8')
+  const patch=diff.replaceAll('src/main.js','agentic-pdlc-framework/tools/ai-pr-review-factory/src/provider.ts')
+  const sources=relatedSources(patch,(p:string)=>p.endsWith('.yml')?yaml:'  max_tokens:limit')
+  const data={...input,diff:patch,sources}
+  const plan=buildPackets(data,config,true)
+  const packet=plan.packets.get('security')!
+  assert.match(packet.context,/ref: .*pull_request.base.sha/)
+  assert.match(packet.context,/node src\/ci-checks.mjs/)
+  assert.match(packet.context,/max_tokens:limit/)
+  assert.doesNotMatch(packet.context,/OPENROUTER_API_KEY/)
+  const limit=buildPackets({...data,sources:[]},config,true).fullBytes
+  const small=buildPackets(data,{...config,maxInputBytes:limit},true)
+  assert.equal(small.fullBytes,limit)
+  assert.equal(small.packets.get('security')!.diff,patch)
 })

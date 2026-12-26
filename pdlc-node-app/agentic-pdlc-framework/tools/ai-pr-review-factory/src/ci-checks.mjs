@@ -59,11 +59,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } catch { console.error('Coverage recipe unavailable; leaving evidence unknown') }
   }
   input.ci={revision:input.revision,base,ids,coverage}
-  input.sources=[]
-  const config=JSON.parse(readFileSync('factory.config.json','utf8'))
-  for (const source of baseSources(input.diff,base)) {
-    input.sources.push(source)
-    if (Buffer.byteLength(JSON.stringify(input))>config.maxInputBytes) input.sources.pop()
-  }
+  input.sources=baseSources(input.diff,base)
   writeFileSync(file,JSON.stringify(input))
 }
