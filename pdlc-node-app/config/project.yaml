@@ -11,8 +11,8 @@ tech:
   primaryLanguage: JavaScript
   languageVersion: ES2023
   runtimeVersion: Node 24
-  framework: node:http
-  frameworkVersion: '24'
+  framework: express
+  frameworkVersion: '5'
   frameworkVariant: REST
   packageManager: npm
   packageManagerVersion: '12'
