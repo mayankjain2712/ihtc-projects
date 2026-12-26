@@ -77,6 +77,8 @@ jobs:
             }
             config.maxOutputTokens = Number(limit)
           }
+          // Dependency changes add large lockfile diffs. Review them in full.
+          config.maxInputBytes = Math.max(config.maxInputBytes, 120000)
           writeFileSync(file, JSON.stringify(config))
           JS
       - name: Run review and record verdict
