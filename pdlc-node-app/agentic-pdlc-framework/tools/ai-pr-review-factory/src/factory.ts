@@ -2,7 +2,7 @@ import { readFile, mkdir, writeFile, rename, open, unlink } from "node:fs/promis
 import { createHash, randomUUID } from "node:crypto";
 import { resolve, join } from "node:path";
 import type { Agent, AgentResult, Config, Finding, Provider, ReviewInput } from "./types.ts";
-import { compactDiff } from "./diff.ts";
+import { buildPackets } from "./context.ts";
 import { validate, parseFindings, inspectFindings, type Correction } from "./validation.ts";
 
 const hash = (s:string) => createHash("sha256").update(s).digest("hex");
@@ -13,6 +13,11 @@ function remainingShare(limit:number | undefined, results:AgentResult[], count:n
   if (limit === undefined) return undefined;
   const spent = results.reduce((sum,r)=>sum+(r.usage?.outputTokens ?? 0),0);
   return Math.max(0,Math.floor((limit-spent)/(count-results.length)));
+}
+
+function cap(agent:Agent, config:Config, share?:number) {
+  const limit=config.agentOutputTokens?.[agent];
+  return limit===undefined ? share : Math.min(limit,share ?? limit);
 }
 
 function reasoningUsage(results:Pick<AgentResult,"usage">[], outputTokens:number) {
@@ -103,10 +108,8 @@ export async function review(input:ReviewInput, options:{provider:Provider; conf
     : '{"findings":[{"severity":"WARNING","ruleId":"id","file":"path","line":123,"evidence":"source","message":"issue","recommendation":"fix"}],"gaps":["missing evidence"]}';
   const contract=await read(new URL("../skills/review-contract.md",import.meta.url)) + format;
   const prompts=Object.fromEntries(await Promise.all(config.agents.map(async a=>[a,await read(new URL("../agents/"+a+".md",import.meta.url))+"\n"+contract])));
-  const context=provider.compact
-    ? "Requirements\n"+(input.requirements ?? "")+"\nDiff\n"+compactDiff(input.diff)
-    : JSON.stringify(input);
-  if (Buffer.byteLength(context)>config.maxInputBytes) throw Error("Annotated diff exceeds context byte limit");
+  const {packets,bytes,fullBytes,plannedBytes,baselineBytes}=buildPackets(input,config,!!provider.compact);
+  const context=[...packets];
   const fingerprint=hash(JSON.stringify({input,context,config,prompts,retryInstruction,provider:provider.id,model:provider.model,
     maxOutputTokens:provider.maxOutputTokens,timeoutMs:provider.timeoutMs,reviewMaxTokens:provider.reviewMaxTokens}));
   const dir=resolve(options.runDir ?? join("runs",randomUUID()));
@@ -137,21 +140,25 @@ export async function review(input:ReviewInput, options:{provider:Provider; conf
       if (state.calls>=config.maxCalls) return "Request limit reached";
       return "";
     };
+    const failedCI=provider.compact && config.requiredChecks.some(key=>input.checks?.[key]==="FAIL");
+    if (failedCI) extraGaps.push("Required CI failed before model review");
     for(const agent of config.agents) {
+      if (failedCI) break;
+      const packet=packets.get(agent)!;
       if(state.results.some(r=>r.agent===agent)) continue;
       const reason=stop();
       if(reason){extraGaps.push(reason);break;}
-      const outputLimit = remainingShare(provider.reviewMaxTokens, state.results, config.agents.length);
+      const outputLimit = cap(agent,config,remainingShare(provider.reviewMaxTokens, state.results, config.agents.length));
       if (outputLimit === 0) { extraGaps.push("Insufficient review output budget"); break; }
       state.inFlight=agent; state.calls++;
       await atomic(statePath,state);
       const start=Date.now();
       const result:AgentResult={agent,model:provider.model,status:"FAILED",findings:[],durationMs:0,usage:null,gaps:[]};
       try {
-        const response=await provider.review({agent,system:prompts[agent],context,config,outputLimit});
+        const response=await provider.review({agent,system:prompts[agent],context:packet.context,config,outputLimit});
         result.model=response.model;result.usage=response.usage;
         if(response.finishReason!=="stop") throw Error("Non-complete model response: "+response.finishReason);
-        const parsed=inspectFindings(response.text,agent,input.diff,provider.compact);
+        const parsed=inspectFindings(response.text,agent,packet.diff,provider.compact);
         result.findings=parsed.findings;
         result.gaps=parsed.gaps;
         if (!parsed.problems.length) result.status="COMPLETE";
@@ -170,11 +177,12 @@ export async function review(input:ReviewInput, options:{provider:Provider; conf
     // Mandatory calls have first claim on every budget. Never checkpoint rejected model text.
     const testing=state.results.find(r=>r.agent==="testing");
     if (testing && rejected.length && !state.retry && state.results.length===config.agents.length && !stop()) {
-      const outputLimit=remainingShare(provider.reviewMaxTokens,state.results,state.results.length+1);
-      const retryContext=context+"\nRejected findings\n"+JSON.stringify(rejected);
+      const outputLimit=cap("testing",config,remainingShare(provider.reviewMaxTokens,state.results,state.results.length+1));
+      const packet=packets.get("testing")!;
+      const retryContext=packet.context+"\nRejected findings\n"+JSON.stringify(rejected);
       if (outputLimit !== 0 && Buffer.byteLength(retryContext)<=config.maxInputBytes) {
         await correctTestingEvidence({state,statePath,testing,rejected,provider,config,outputLimit,
-          system:prompts.testing,context:retryContext,diff:input.diff});
+          system:prompts.testing,context:retryContext,diff:packet.diff});
       }
     }
     if (state.retry?.error) extraGaps.push("Testing correction failed. "+state.retry.error);
@@ -187,8 +195,13 @@ export async function review(input:ReviewInput, options:{provider:Provider; conf
     if(knownCostUsd>=config.maxObservedCostUsd) extraGaps.push("Observed cost reached/exceeded budget threshold");
     if(!input.requirements?.trim() && config.agents.includes("requirements"))extraGaps.push("No requirements supplied");
     if(provider.id==="mock")extraGaps.push("Mock mode: fixture rules only, not a live AI review");
+    for (const result of attempts) {
+      const limit=config.agentOutputTokens?.[("agent" in result ? result.agent : "testing") as Agent];
+      if (limit && result.usage && result.usage.outputTokens>limit) extraGaps.push("Provider exceeded agent output cap");
+    }
     const gate=qualityGate(input,config,state.results,extraGaps);
     const report={id:input.id,revision:input.revision,runDir:dir,provider:provider.id,gate,agents:state.results,testingCorrection:state.retry,telemetry:{
+      contextBytes:bytes,fullContextBytesPerAgent:fullBytes,plannedBytes,baselineBytes,
       ...reasoningUsage(attempts,outputTokens),
       calls:state.calls,inputTokens:attempts.reduce((s,r)=>s+(r.usage?.inputTokens??0),0),
       outputTokens, reviewMaxTokens:provider.reviewMaxTokens,
@@ -203,6 +216,7 @@ export async function review(input:ReviewInput, options:{provider:Provider; conf
       "## Evidence gaps",...gate.gaps.map(g=>"- "+g),...gate.failedChecks.map(c=>"- Failed check: "+c),
       "## Agent execution",...state.results.map(r=>`- ${r.agent}: ${r.status}; ${r.model}; ${r.durationMs}ms; ${r.usage? r.usage.inputTokens+" input / "+r.usage.outputTokens+" output / $"+r.usage.costUsd:"usage unknown"}${r.error?" — "+r.error:""}`),
       ...(state.retry ? ["Testing citation correction "+(state.retry.error ?? "completed")] : []),
+      "## Context planning",...config.agents.map(a=>`- ${a}: ${bytes[a].bytes} of ${fullBytes} bytes, ${bytes[a].summarized.length} summarized files`),
       "## Telemetry",
       "Output tokens "+outputTokens+", reasoning "+(report.telemetry.reasoningTokens ?? "unknown")+
         ", non-reasoning "+(report.telemetry.nonReasoningTokens ?? "unknown"),

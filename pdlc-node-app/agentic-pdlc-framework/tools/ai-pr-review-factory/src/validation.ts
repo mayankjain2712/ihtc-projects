@@ -8,6 +8,12 @@ export function validate(input: ReviewInput, config: Config) {
   if (!object(input) || !nonempty(input.id) || !nonempty(input.revision) || !nonempty(input.diff)) throw Error("Input needs id, revision and unified diff");
   if (input.requirements !== undefined && typeof input.requirements !== "string") throw Error("requirements must be text");
   if (input.checks !== undefined && (!object(input.checks) || Object.values(input.checks).some(v=>!["PASS","FAIL","UNKNOWN"].includes(String(v))))) throw Error("Invalid checks");
+  if (config.agentOutputTokens !== undefined) {
+    if (!object(config.agentOutputTokens) || Object.entries(config.agentOutputTokens).some(
+      ([key,n])=>!agents.includes(key as Agent) || !Number.isSafeInteger(n) || n<=0
+    )) throw Error("Invalid agentOutputTokens");
+  }
+  if (config.routeContext !== undefined && typeof config.routeContext !== "boolean") throw Error("Invalid routeContext");
   if (!Array.isArray(config.agents) || !config.agents.length || new Set(config.agents).size !== config.agents.length || config.agents.some(a=>!agents.includes(a))) throw Error("Invalid agents");
   for (const k of ["maxInputBytes","maxCalls"] as const) if (!Number.isSafeInteger(config[k]) || config[k] <= 0) throw Error("Invalid "+k);
   if (!Number.isFinite(config.maxObservedCostUsd) || config.maxObservedCostUsd <= 0) throw Error("Invalid budget");

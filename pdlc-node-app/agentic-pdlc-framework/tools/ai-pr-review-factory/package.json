@@ -6,6 +6,7 @@
   "engines": {"node": ">=22.18"},
   "exports": "./src/factory.ts",
   "scripts": {
+    "plan": "node src/plan.ts",
     "demo": "node src/cli.ts --input examples/risky-pr.json --mock",
     "review": "node --env-file-if-exists=.env src/cli.ts",
     "test": "node --test tests/*.test.ts",
