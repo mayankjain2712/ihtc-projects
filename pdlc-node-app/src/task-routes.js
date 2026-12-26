@@ -5,9 +5,21 @@ import { parseJsonBody } from './json-body.js'
 import { validateCreatePayload, validatePatchPayload } from './tasks.js'
 
 /** @typedef {import('./tasks.js').TaskStore} TaskStore */
-/** @typedef {import('express').RequestHandler<{ id: string }>} ItemHandler */
+/** @typedef {import('express').RequestHandler<Record<string, string>>} ItemHandler */
 
 const MAX_PAGE_SIZE = 100
+const TASK_ITEM_PATH = /^\/api\/tasks\/(?:[^/]+)$/
+const TASK_PREFIX_LENGTH = '/api/tasks/'.length
+
+/** @param {string} path @returns {string} */
+function taskIdFromPath(path) {
+  const raw = path.slice(TASK_PREFIX_LENGTH)
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
 
 /**
  * @template T
@@ -63,7 +75,7 @@ function createTask(store) {
 /** @param {TaskStore} store @returns {ItemHandler} */
 function getTask(store) {
   return (req, res) => {
-    res.json(requireTask(store.get(req.params.id)))
+    res.json(requireTask(store.get(taskIdFromPath(req.path))))
   }
 }
 
@@ -71,7 +83,7 @@ function getTask(store) {
 function patchTask(store) {
   return (req, res) => {
     const patch = requireValid(validatePatchPayload(req.body))
-    res.json(requireTask(store.update(req.params.id, patch)))
+    res.json(requireTask(store.update(taskIdFromPath(req.path), patch)))
   }
 }
 
@@ -81,7 +93,7 @@ export function registerTaskRoutes(app, store) {
     .get(listTasks(store))
     .post(parseJsonBody, createTask(store))
     .all(methodNotAllowed('GET, HEAD, POST'))
-  app.route('/api/tasks/:id')
+  app.route(TASK_ITEM_PATH)
     .get(getTask(store))
     .patch(parseJsonBody, patchTask(store))
     .all(methodNotAllowed('GET, HEAD, PATCH'))

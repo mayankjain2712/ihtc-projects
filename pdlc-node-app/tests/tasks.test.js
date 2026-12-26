@@ -99,7 +99,14 @@ test('IHTC-4-AC-5: body limit accepts exactly 16384 bytes and rejects 16385', as
 
 test('IHTC-4-AC-5: unfinished oversized stream is rejected and closed', { timeout: 5000 }, async (t) => {
   const app = await startApp(t)
-  const req = request({ port: portOf(app), host: '127.0.0.1', path: '/api/tasks', method: 'POST' })
+  const req = request({
+    port: portOf(app),
+    host: '127.0.0.1',
+    path: '/api/tasks',
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  })
+  t.after(() => req.destroy())
   req.on('error', () => {})
   req.write('x'.repeat(BODY_LIMIT + 1))
   // The request is deliberately never ended.
@@ -110,9 +117,16 @@ test('IHTC-4-AC-5: unfinished oversized stream is rejected and closed', { timeou
   await once(res, 'close')
 })
 
-test('IHTC-4-AC-5: a client abort mid-body leaves the server running', async (t) => {
+test('IHTC-4-AC-5: a client abort mid-body leaves the server running', { timeout: 5000 }, async (t) => {
   const app = await startApp(t)
-  const req = request({ port: portOf(app), host: '127.0.0.1', path: '/api/tasks', method: 'POST' })
+  const req = request({
+    port: portOf(app),
+    host: '127.0.0.1',
+    path: '/api/tasks',
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  })
+  t.after(() => req.destroy())
   req.on('error', () => {})
   const received = once(app, 'request')
   req.write('{"title":')
@@ -121,6 +135,16 @@ test('IHTC-4-AC-5: a client abort mid-body leaves the server running', async (t)
   req.destroy()
   await closed
   assert.equal((await fetch(app, '/health')).status, 200)
+})
+
+test('IHTC-4-AC-5: non-JSON Content-Type is rejected with 415', async (t) => {
+  const app = await startApp(t)
+  const res = await globalThis.fetch(`http://127.0.0.1:${portOf(app)}/api/tasks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: '{"title":"Plain"}',
+  })
+  await assertError(res, 415, 'Content-Type must be application/json')
 })
 
 test('IHTC-4-AC-6: updates are atomic when any supplied field is invalid', async (t) => {
@@ -143,6 +167,7 @@ test('IHTC-4-AC-6: the store rejects invalid fields without mutating', () => {
 test('IHTC-4-AC-7: validates payload before lookup; unknown or malformed ID returns 404', async (t) => {
   const app = await startApp(t)
   await assertError(await fetch(app, '/api/tasks/missing', 'PATCH', {}), 400)
+  await assertError(await fetch(app, '/api/tasks/%', 'PATCH', {}), 400)
   for (const path of ['/api/tasks/missing', '/api/tasks/%']) {
     await assertError(await fetch(app, path, 'PATCH', { title: 'Valid' }), 404, 'Task not found')
     await assertError(await fetch(app, path), 404, 'Task not found')
@@ -188,6 +213,10 @@ test('IHTC-4-AC-9: existing routes keep their responses, headers and exact paths
   for (const path of ['/Health', '/health/', '/api/tasks/', '/api/tasks/1/x']) {
     await assertError(await fetch(app, path), 404, 'Not found')
   }
+  const conditional = await globalThis.fetch(`http://127.0.0.1:${portOf(app)}/health`, {
+    headers: { 'If-None-Match': '*' },
+  })
+  assert.equal(conditional.status, 200)
 })
 
 test('IHTC-4-AC-9: HEAD mirrors GET without a body and 405 lists allowed methods', async (t) => {

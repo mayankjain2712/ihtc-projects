@@ -25,9 +25,9 @@ const DEFAULT_MAX_TASKS = 10000
 
 /** @param {unknown} value @returns {Result<string>} */
 function validateTitle(value) {
-  if (!lodash.isString(value)) return { error: 'Title must be a string' }
+  if (typeof value !== 'string') return { error: 'Title must be a string' }
   const title = value.trim()
-  if (!lodash.inRange(title.length, 1, MAX_TITLE_LENGTH + 1)) {
+  if (!lodash.inRange([...title].length, 1, MAX_TITLE_LENGTH + 1)) {
     return { error: 'Title must be 1-200 characters after trimming' }
   }
   return { value: title }
@@ -50,7 +50,7 @@ function validateFields(fields) {
     if ('error' in title) return title
     patch.title = title.value
   }
-  const validCompleted = !lodash.has(fields, 'completed') || lodash.isBoolean(fields.completed)
+  const validCompleted = !lodash.has(fields, 'completed') || typeof fields.completed === 'boolean'
   return validCompleted ? { value: patch } : { error: 'Completed must be a boolean' }
 }
 

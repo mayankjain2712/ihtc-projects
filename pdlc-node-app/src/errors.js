@@ -11,8 +11,6 @@ export class HttpError extends Error {
 /** @param {unknown} err @returns {HttpError} */
 function toHttpError(err) {
   if (err instanceof HttpError) return err
-  // Express raises URIError when a route parameter has malformed percent-encoding.
-  if (err instanceof URIError) return new HttpError(StatusCodes.NOT_FOUND, 'Task not found')
   return new HttpError(StatusCodes.INTERNAL_SERVER_ERROR, 'Internal server error')
 }
 

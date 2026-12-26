@@ -46,7 +46,8 @@ Response (`200 OK`):
 
 - `title` is trimmed and must be 1–200 characters after trimming.
 - `completed` accepts only JSON booleans (`true` or `false`).
-- At least one of `title` or `completed` must be supplied; unknown fields are rejected.
+- `POST /api/tasks` requires `title`; `completed` is optional (defaults to `false`).
+- `PATCH /api/tasks/:id` requires at least one of `title` or `completed`; unknown fields are rejected.
 - Updates are atomic: if any field is invalid, the task is unchanged.
 - `400 Bad Request`: `{"error": "..."}` for malformed JSON, empty objects, unknown fields, arrays, `null`, or invalid field values (validated before lookup).
 - `404 Not Found`: `{"error": "Task not found"}` when the payload is valid but `:id` does not exist.

@@ -1,9 +1,11 @@
+import { TextDecoder } from 'node:util'
 import { StatusCodes } from 'http-status-codes'
 import lodash from 'lodash'
 import getRawBody from 'raw-body'
 import { HttpError } from './errors.js'
 
 export const MAX_BODY_BYTES = 16 * 1024
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
 
 /** @param {unknown} err @returns {HttpError} */
 function toBodyError(err) {
@@ -13,12 +15,20 @@ function toBodyError(err) {
   return new HttpError(StatusCodes.BAD_REQUEST, 'Invalid request stream')
 }
 
-/** @param {string} text @returns {unknown} */
-function parseJson(text) {
+/** @param {Buffer} buffer @returns {unknown} */
+function parseJsonBuffer(buffer) {
   try {
-    return JSON.parse(text)
+    return JSON.parse(utf8Decoder.decode(buffer))
   } catch {
     throw new HttpError(StatusCodes.BAD_REQUEST, 'Invalid JSON body')
+  }
+}
+
+/** @param {string | undefined} header */
+function requireJsonContentType(header) {
+  const mime = header?.split(';')[0]?.trim().toLowerCase()
+  if (mime !== 'application/json') {
+    throw new HttpError(StatusCodes.UNSUPPORTED_MEDIA_TYPE, 'Content-Type must be application/json')
   }
 }
 
@@ -32,14 +42,16 @@ function parseJson(text) {
  * @returns {Promise<void>}
  */
 export async function parseJsonBody(req, res, next) {
-  const options = { length: req.headers['content-length'], limit: MAX_BODY_BYTES, encoding: 'utf8' }
+  requireJsonContentType(req.headers['content-type'])
+  const options = { length: req.headers['content-length'], limit: MAX_BODY_BYTES }
+  let buffer
   try {
-    req.body = await getRawBody(req, options)
+    buffer = await getRawBody(req, options)
   } catch (err) {
     res.set('Connection', 'close')
     req.resume()
     throw toBodyError(err)
   }
-  req.body = parseJson(req.body)
+  req.body = parseJsonBuffer(buffer)
   next()
 }
