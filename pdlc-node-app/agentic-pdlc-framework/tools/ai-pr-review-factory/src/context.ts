@@ -43,9 +43,19 @@ function summarize(part:Part, agent:Agent, enabled:Agent[]) {
 export function buildPackets(input:ReviewInput, config:Config, compact:boolean) {
   const parts = input.diff.split(/(?=^diff --git )/m).map(classify);
   const prefix = "Revision and CI (caller supplied)\n"+JSON.stringify({
-    revision:input.revision,checks:Object.fromEntries(config.requiredChecks.map(key=>
+    revision:input.revision,ci:input.ci,checks:Object.fromEntries(config.requiredChecks.map(key=>
       [key,input.checks?.[key] ?? "UNKNOWN"]))
   })+"\nRequirements\n"+(input.requirements ?? "");
+  function referenced(context:string,diff:string) {
+    if (!compact) return context;
+    for (const source of input.sources ?? []) {
+      const name=source.path.split("/").at(-1)!;
+      if (!diff.includes("/"+name)) continue;
+      const extra="\nBase reference only (no citation refs): "+source.path+"\n"+source.text;
+      if (Buffer.byteLength(context+extra)<=config.maxInputBytes) context+=extra;
+    }
+    return context;
+  }
   const full = compact ? prefix+"\nDiff\n"+compactDiff(input.diff) : JSON.stringify(input);
   const packets = new Map<Agent,Packet>();
   for (const agent of config.agents) {
@@ -62,12 +72,13 @@ export function buildPackets(input:ReviewInput, config:Config, compact:boolean) 
         }
       }
     }
+    packet.context=referenced(packet.context,packet.diff);
     if (Buffer.byteLength(packet.context)>config.maxInputBytes) throw Error("Annotated diff exceeds context byte limit");
     packets.set(agent,packet);
   }
   const bytes = Object.fromEntries([...packets].map(([agent,p])=>
     [agent,{bytes:Buffer.byteLength(p.context),summarized:p.summarized}]));
-  const fullBytes=Buffer.byteLength(full);
+  const fullBytes=Buffer.byteLength(referenced(full,input.diff));
   const plannedBytes=Object.values(bytes).reduce((sum,entry)=>sum+entry.bytes,0);
   return {packets,bytes,fullBytes,plannedBytes,baselineBytes:fullBytes*packets.size};
 }

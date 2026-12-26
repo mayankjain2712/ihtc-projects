@@ -28,11 +28,11 @@ const findingFields = {
 };
 const responseFormat = {
   type:"json_schema", json_schema:{name:"review", strict:true, schema:{
-    type:"object", additionalProperties:false, required:["findings","gaps"],
+    type:"object", additionalProperties:false, required:["findings","gaps","advisories"],
     properties:{
       findings:{type:"array", items:{type:"object", additionalProperties:false,
         required:Object.keys(findingFields), properties:findingFields}},
-      gaps:{type:"array", items:text}
+      gaps:{type:"array", items:text}, advisories:{type:"array", items:text}
     }
   }}
 };

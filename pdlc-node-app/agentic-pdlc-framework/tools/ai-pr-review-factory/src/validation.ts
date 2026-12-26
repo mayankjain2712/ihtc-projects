@@ -7,7 +7,9 @@ const nonempty = (x: unknown): x is string => typeof x === "string" && !!x.trim(
 export function validate(input: ReviewInput, config: Config) {
   if (!object(input) || !nonempty(input.id) || !nonempty(input.revision) || !nonempty(input.diff)) throw Error("Input needs id, revision and unified diff");
   if (input.requirements !== undefined && typeof input.requirements !== "string") throw Error("requirements must be text");
-  if (input.checks !== undefined && (!object(input.checks) || Object.values(input.checks).some(v=>!["PASS","FAIL","UNKNOWN"].includes(String(v))))) throw Error("Invalid checks");
+  if (input.checks !== undefined && (!object(input.checks) || Object.values(input.checks).some(v=>typeof v!=="string" || !["PASS","FAIL","UNKNOWN"].includes(v)))) throw Error("Invalid checks");
+  if (input.ci && input.ci.revision!==input.revision) throw Error("Stale CI evidence");
+  if (input.sources!==undefined && (!Array.isArray(input.sources) || input.sources.some(s=>!s || !nonempty(s.path) || !nonempty(s.text)))) throw Error("Invalid reference sources");
   if (config.agentOutputTokens !== undefined) {
     if (!object(config.agentOutputTokens) || Object.entries(config.agentOutputTokens).some(
       ([key,n])=>!agents.includes(key as Agent) || !Number.isSafeInteger(n) || n<=0
@@ -62,11 +64,14 @@ function readBody(raw:string) {
   catch { throw Error("Invalid review JSON"); }
   if (!object(body) || !Array.isArray(body.findings) || !Array.isArray(body.gaps) || body.gaps.some(x=>!nonempty(x))) throw Error("Expected findings and gaps arrays");
   if (body.findings.length > 30 || body.gaps.length > 30) throw Error("Too many findings or gaps");
-  return {items:body.findings as unknown[], gaps:body.gaps as string[], extra:Object.keys(body).length !== 2};
+  const advisories=body.advisories===undefined ? [] : body.advisories;
+  if (!Array.isArray(advisories) || advisories.length>30 || advisories.some(x=>!nonempty(x))) throw Error("Invalid advisories");
+  return {items:body.findings as unknown[], gaps:body.gaps as string[], advisories:advisories as string[],
+    extra:Object.keys(body).some(k=>!["findings","gaps","advisories"].includes(k))};
 }
 
 export function inspectFindings(raw:string, agent:Agent, diff:string, compact=false) {
-  const {items,gaps,extra}=readBody(raw);
+  const {items,gaps,advisories,extra}=readBody(raw);
   if (compact && extra) throw Error("Unexpected review fields");
   const lines=addedLines(diff);
   const findings:Finding[]=[], problems:string[]=[], corrections:Correction[]=[];
@@ -86,11 +91,11 @@ export function inspectFindings(raw:string, agent:Agent, diff:string, compact=fa
       corrections.push({ruleId,severity,message});
     }
   }
-  return {findings,gaps,problems,corrections};
+  return {findings,gaps,advisories,problems,corrections};
 }
 
 export function parseFindings(raw:string, agent:Agent, diff:string, compact=false) {
-  const {findings,gaps,problems}=inspectFindings(raw,agent,diff,compact);
+  const {findings,gaps,advisories,problems}=inspectFindings(raw,agent,diff,compact);
   if (problems.length) throw Error(problems.join(". "));
-  return {findings,gaps};
+  return {findings,gaps,advisories};
 }

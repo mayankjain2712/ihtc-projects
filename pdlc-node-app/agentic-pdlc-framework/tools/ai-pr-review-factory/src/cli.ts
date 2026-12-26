@@ -10,6 +10,7 @@ try {
     if(!values.input || !!values.mock===!!values.live) throw Error("Provide --input and exactly one of --mock or --live");
     if(values.resume&&!values.out) throw Error("--resume requires --out");
     const input=JSON.parse(await readFile(values.input,"utf8"));
+    if (values.live && process.env.GITHUB_ACTIONS==="true" && !input.ci) throw Error("Missing GitHub CI evidence");
     const config=values.config?JSON.parse(await readFile(values.config,"utf8")):undefined;
     const report=await review(input,{provider:values.live?new OpenRouterProvider():new MockProvider(),config,runDir:values.out,resume:values.resume});
     console.log(JSON.stringify({qualityGate:report.gate.status,blockers:report.gate.blockers,warnings:report.gate.warnings,gaps:report.gate.gaps,telemetry:report.telemetry,report:report.runDir+"/report.md"},null,2));

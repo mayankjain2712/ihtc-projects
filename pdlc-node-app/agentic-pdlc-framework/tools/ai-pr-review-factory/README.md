@@ -179,3 +179,11 @@ npm run eval -- --live
 Two synthetic cases, expected defect locations and a clean negative case report precision/recall. This is a very small regression smoke set using agent+line matching, not a general quality benchmark. Expand to independently labelled cases before making quality claims or choosing a model.
 
 See docs/assessment.md for the demonstration plan and measurement template.
+
+### Evidence in live GitHub reviews
+
+The CI adapter records GitHub Actions check IDs for the exact head SHA. For coverage it requires a successful tests check, the same Node CI workflow as the trusted checkout and a recognized coverage command from the head manifest. A pass establishes the configured thresholds for the reported source scope (90% lines, 85% branches, 90% functions). It does not provide measured percentages or per-change coverage. Changes to the workflow or an unrecognized command require independent verification and leave the review incomplete. Local JSON inputs are caller assertions.
+
+The adapter may send up to 12,000 bytes of imported base source to the review provider. Only regular Git blobs under the app and factory source roots are eligible. The selection ignores changed files and stops at the input limit. Reviewers can use these references for context only. Citations must still match added diff lines.
+
+Optional recommendations appear under advisories. Missing required proof stays in gaps and blocks PASS. CI, coverage, failed reviewers, budgets and citation validation are enforced separately from model recommendations.

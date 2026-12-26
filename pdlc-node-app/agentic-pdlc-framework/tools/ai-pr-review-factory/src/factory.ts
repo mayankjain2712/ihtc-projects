@@ -64,6 +64,7 @@ async function correctTestingEvidence(args: {
     const parsed=parseFindings(response.text,"testing",diff,provider.compact);
     matchCorrections(rejected,parsed.findings);
     testing.findings.push(...parsed.findings);
+    (testing.advisories??=[]).push(...parsed.advisories);
     testing.gaps.push(...parsed.gaps);
     testing.status="COMPLETE";
     delete testing.error;
@@ -88,10 +89,17 @@ export function qualityGate(input:ReviewInput, config:Config, results:AgentResul
     if (r && !r.usage) gaps.push(agent+": missing usage telemetry");
   }
   for (const check of config.requiredChecks) if (!input.checks || !Object.hasOwn(input.checks,check) || input.checks[check]==="UNKNOWN") gaps.push("Required check missing: "+check);
+  const advisories=[...new Set(results.flatMap(r=>(r.advisories??[]).map(a=>r.agent+": "+a)))];
+  if (input.ci) {
+    for (const key of config.requiredChecks) if (!Number.isSafeInteger(input.ci.ids?.[key])) gaps.push("Missing CI check ID: "+key);
+    const c=input.ci.coverage;
+    if (input.ci.revision!==input.revision || input.checks?.tests!=="PASS" || !c ||
+        !(c.lines>=90 && c.branches>=85 && c.functions>=90)) gaps.push("Coverage threshold evidence unavailable for this revision");
+  }
   const failedChecks=config.requiredChecks.filter(c=>input.checks && Object.hasOwn(input.checks,c) && input.checks[c]==="FAIL");
   const blockers=findings.filter(f=>f.severity==="BLOCKER").length;
   const status = blockers || failedChecks.length ? "FAIL" : gaps.length ? "INCOMPLETE" : "PASS";
-  return {status, findings, blockers, warnings:findings.filter(f=>f.severity==="WARNING").length, failedChecks, gaps:[...new Set(gaps)]};
+  return {status, findings, advisories, blockers, warnings:findings.filter(f=>f.severity==="WARNING").length, failedChecks, gaps:[...new Set(gaps)]};
 }
 
 /**
@@ -161,6 +169,7 @@ export async function review(input:ReviewInput, options:{provider:Provider; conf
         const parsed=inspectFindings(response.text,agent,packet.diff,provider.compact);
         result.findings=parsed.findings;
         result.gaps=parsed.gaps;
+        result.advisories=parsed.advisories;
         if (!parsed.problems.length) result.status="COMPLETE";
         else {
           result.error=parsed.problems.join(". ");
@@ -200,7 +209,7 @@ export async function review(input:ReviewInput, options:{provider:Provider; conf
       if (limit && result.usage && result.usage.outputTokens>limit) extraGaps.push("Provider exceeded agent output cap");
     }
     const gate=qualityGate(input,config,state.results,extraGaps);
-    const report={id:input.id,revision:input.revision,runDir:dir,provider:provider.id,gate,agents:state.results,testingCorrection:state.retry,telemetry:{
+    const report={id:input.id,revision:input.revision,runDir:dir,provider:provider.id,ci:input.ci,gate,agents:state.results,testingCorrection:state.retry,telemetry:{
       contextBytes:bytes,fullContextBytesPerAgent:fullBytes,plannedBytes,baselineBytes,
       ...reasoningUsage(attempts,outputTokens),
       calls:state.calls,inputTokens:attempts.reduce((s,r)=>s+(r.usage?.inputTokens??0),0),
@@ -213,6 +222,7 @@ export async function review(input:ReviewInput, options:{provider:Provider; conf
       "## Quality gate: "+gate.status,
       "Blockers: "+gate.blockers+" | Warnings: "+gate.warnings,
       "## Findings",...gate.findings.map(f=>`- **${f.severity}** [${f.agent}/${f.ruleId}] ${f.file}:${f.line} — ${f.message}\n  - Evidence: ${f.evidence}\n  - Fix: ${f.recommendation}`),
+      "## Advisory recommendations",...gate.advisories.map(a=>"- "+a),
       "## Evidence gaps",...gate.gaps.map(g=>"- "+g),...gate.failedChecks.map(c=>"- Failed check: "+c),
       "## Agent execution",...state.results.map(r=>`- ${r.agent}: ${r.status}; ${r.model}; ${r.durationMs}ms; ${r.usage? r.usage.inputTokens+" input / "+r.usage.outputTokens+" output / $"+r.usage.costUsd:"usage unknown"}${r.error?" — "+r.error:""}`),
       ...(state.retry ? ["Testing citation correction "+(state.retry.error ?? "completed")] : []),
