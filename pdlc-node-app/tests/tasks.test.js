@@ -136,6 +136,7 @@ test('IHTC-4-AC-5: a client abort mid-body leaves the server running', { timeout
   const closed = new Promise((resolve) => serverReq.once('close', resolve))
   req.destroy()
   await closed
+  assert.deepEqual(await (await fetch(app, '/api/tasks')).json(), [])
   assert.equal((await fetch(app, '/health')).status, 200)
 })
 
@@ -257,6 +258,9 @@ test('IHTC-4-AC-10: a full store returns 507 and stores nothing', async (t) => {
   const res = await fetch(app, '/api/tasks', 'POST', { title: 'Overflow' })
   await assertError(res, 507, 'Task store capacity reached')
   assert.equal(store.count(), 1)
+  const updated = await fetch(app, '/api/tasks/1', 'PATCH', { completed: true })
+  assert.equal(updated.status, 200)
+  assert.deepEqual(await updated.json(), { id: '1', title: 'Only one', completed: true })
 })
 
 test('IHTC-4-AC-10: unexpected errors return a generic 500', async (t) => {

@@ -5,6 +5,10 @@ import { URL } from 'node:url'
 
 test('IHTC-4-AC-11: README documents the PATCH example and every error response', async () => {
   const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8')
+  assert.ok(readme.includes('curl -X POST http://127.0.0.1:3000/api/tasks'))
+  const example = readme.split('curl -X PATCH')[1].split('```')[0]
+  assert.ok(example.includes('Content-Type: application/json'))
+  assert.ok(example.includes('{"title": "Complete PR review validation", "completed": true}'))
   assert.match(readme, /curl -X PATCH http:\/\/127\.0\.0\.1:3000\/api\/tasks\/1/)
   assert.match(readme, /`400 Bad Request`: `{"error": "\.\.\."}`/)
   assert.match(readme, /`404 Not Found`: `{"error": "Task not found"}`/)

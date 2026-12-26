@@ -49,7 +49,7 @@ Response (`200 OK`):
 
 ### Validation & Error Responses
 
-- `title` is trimmed and must be 1–200 characters after trimming.
+- `title` is trimmed and must be 1–200 Unicode code points after trimming.
 - `completed` accepts only JSON booleans (`true` or `false`).
 - `POST /api/tasks` requires `title`; `completed` is optional (defaults to `false`).
 - `PATCH /api/tasks/:id` requires at least one of `title` or `completed`; unknown fields are rejected.

@@ -43,7 +43,7 @@ function validateTitle(value) {
 /** @param {unknown} body @returns {Result<Record<string, unknown>>} */
 function validateShape(body) {
   if (!isPlainObject(body)) return { error: 'Request body must be a JSON object' }
-  const fields = /** @type {Record<string, unknown>} */ (body)
+  const fields = { .../** @type {Record<string, unknown>} */ (body) }
   const unknownKeys = difference(Object.keys(fields), ALLOWED_KEYS)
   if (unknownKeys.length > 0) return { error: `Unknown field: ${unknownKeys[0]}` }
   return { value: fields }

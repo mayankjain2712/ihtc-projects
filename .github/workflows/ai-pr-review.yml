@@ -79,7 +79,6 @@ jobs:
           }
           // Dependency changes add large lockfile diffs. Review them in full.
           config.maxInputBytes = Math.max(config.maxInputBytes, 120000)
-          config.maxObservedCostUsd = Math.max(config.maxObservedCostUsd ?? 0, 1)
           writeFileSync(file, JSON.stringify(config))
           JS
       - name: Run review and record verdict
