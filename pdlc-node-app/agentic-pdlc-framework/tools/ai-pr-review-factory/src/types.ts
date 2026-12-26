@@ -3,9 +3,17 @@ export type Severity = "BLOCKER" | "WARNING" | "SUGGESTION";
 export type Check = "PASS" | "FAIL" | "UNKNOWN";
 export type Finding = { agent: Agent; severity: Severity; ruleId: string; file: string; line: number; evidence: string; message: string; recommendation: string };
 export type ReviewInput = { id: string; revision: string; diff: string; requirements?: string; checks?: Record<string, Check> };
-export type Config = { agents: Agent[]; maxInputBytes: number; maxOutputTokens: number; maxCalls: number; maxObservedCostUsd: number; timeoutMs: number; requiredChecks: string[] };
-export type Usage = { inputTokens: number; outputTokens: number; costUsd: number };
+export type Config = { agents: Agent[]; maxInputBytes: number; maxCalls: number; maxObservedCostUsd: number; requiredChecks: string[] };
+export type Usage = { inputTokens: number; outputTokens: number; reasoningTokens?: number; costUsd: number };
 export type AgentResult = { agent: Agent; model: string; status: "COMPLETE" | "FAILED"; findings: Finding[]; durationMs: number; usage: Usage | null; error?: string; gaps: string[] };
 export type ProviderResponse = { text: string; model: string; usage: Usage | null; finishReason: string };
-export interface Provider { id: string; model: string; review(args: { agent: Agent; system: string; context: string; config: Config }): Promise<ProviderResponse> }
+export interface Provider {
+  readonly compact?: boolean;
+  readonly reviewMaxTokens?: number;
+  readonly timeoutMs?: number;
+  readonly maxOutputTokens?: number;
+  id: string;
+  model: string;
+  review(args: { agent: Agent; system: string; context: string; outputLimit?: number; config: Config }): Promise<ProviderResponse>;
+}
 export type AddedLine = {file:string; line:number; text:string};

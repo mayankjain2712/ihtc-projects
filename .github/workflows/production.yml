@@ -25,4 +25,5 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Release approved revision
+        working-directory: pdlc-node-app
         run: ./scripts/deploy-production
