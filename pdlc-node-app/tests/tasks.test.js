@@ -108,13 +108,15 @@ test('IHTC-4-AC-5: unfinished oversized stream is rejected and closed', { timeou
   })
   t.after(() => req.destroy())
   req.on('error', () => {})
+  const closed = once(req, 'close')
   req.write('x'.repeat(BODY_LIMIT + 1))
   // The request is deliberately never ended.
   const [res] = await once(req, 'response')
   assert.equal(res.statusCode, 413)
   assert.equal(res.headers.connection, 'close')
   res.resume()
-  await once(res, 'close')
+  await closed
+  assert.equal(req.socket?.destroyed, true)
 })
 
 test('IHTC-4-AC-5: a client abort mid-body leaves the server running', { timeout: 5000 }, async (t) => {
@@ -213,10 +215,13 @@ test('IHTC-4-AC-9: existing routes keep their responses, headers and exact paths
   for (const path of ['/Health', '/health/', '/api/tasks/', '/api/tasks/1/x']) {
     await assertError(await fetch(app, path), 404, 'Not found')
   }
-  const conditional = await globalThis.fetch(`http://127.0.0.1:${portOf(app)}/health`, {
+  const conditional = request({ host: '127.0.0.1', port: portOf(app), path: '/health',
     headers: { 'If-None-Match': '*' },
   })
-  assert.equal(conditional.status, 200)
+  conditional.end()
+  const [response] = await once(conditional, 'response')
+  response.resume()
+  assert.equal(response.statusCode, 200)
 })
 
 test('IHTC-4-AC-9: HEAD mirrors GET without a body and 405 lists allowed methods', async (t) => {
@@ -265,8 +270,11 @@ test('IHTC-4-AC-10: unexpected errors return a generic 500', async (t) => {
 
 test('IHTC-4-AC-10: errors after headers are sent terminate the response', { timeout: 5000 }, async (t) => {
   const partial = express()
-  partial.get('/', (_req, res) => {
+  let trigger = () => {}
+  const ready = new Promise(resolve => { trigger = () => resolve(undefined) })
+  partial.get('/', async (_req, res) => {
     res.write('partial')
+    await ready
     throw Error('late failure')
   })
   partial.use(handleError)
@@ -274,5 +282,8 @@ test('IHTC-4-AC-10: errors after headers are sent terminate the response', { tim
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => server.close())
-  await assert.rejects(async () => (await fetch(server, '/')).text())
+  const response = await fetch(server, '/')
+  assert.equal(response.status, 200)
+  trigger()
+  await assert.rejects(response.text(), /terminated/)
 })

@@ -1,6 +1,5 @@
 import { once } from 'node:events'
 import { createApp } from '../src/app.js'
-import { createTaskStore } from '../src/tasks.js'
 
 /** @param {import('node:http').Server} app */
 export function portOf(app) {
@@ -14,7 +13,7 @@ export function portOf(app) {
  * @param {import('node:test').TestContext} t
  * @param {import('../src/tasks.js').TaskStore} [store]
  */
-export async function startApp(t, store = createTaskStore()) {
+export async function startApp(t, store) {
   const app = createApp(store)
   app.listen(0, '127.0.0.1')
   await once(app, 'listening')

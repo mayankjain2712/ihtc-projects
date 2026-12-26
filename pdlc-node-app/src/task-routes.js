@@ -1,13 +1,12 @@
 import { StatusCodes } from 'http-status-codes'
-import lodash from 'lodash'
 import { HttpError, methodNotAllowed } from './errors.js'
 import { parseJsonBody } from './json-body.js'
-import { validateCreatePayload, validatePatchPayload } from './tasks.js'
 
 /** @typedef {import('./tasks.js').TaskStore} TaskStore */
 /** @typedef {import('express').RequestHandler<Record<string, string>>} ItemHandler */
 
 const MAX_PAGE_SIZE = 100
+// Avoid Express parameter decoding before PATCH validation on malformed escapes.
 const TASK_ITEM_PATH = /^\/api\/tasks\/(?:[^/]+)$/
 const TASK_PREFIX_LENGTH = '/api/tasks/'.length
 
@@ -19,16 +18,6 @@ function taskIdFromPath(path) {
   } catch {
     return raw
   }
-}
-
-/**
- * @template T
- * @param {import('./tasks.js').Result<T>} result
- * @returns {T}
- */
-function requireValid(result) {
-  if ('error' in result) throw new HttpError(StatusCodes.BAD_REQUEST, result.error)
-  return result.value
 }
 
 /** @param {import('./tasks.js').Task | null} task */
@@ -43,7 +32,7 @@ function requireTask(task) {
  */
 function parseCount(raw, { name, fallback, min, max }) {
   if (raw === undefined) return fallback
-  const value = lodash.isString(raw) && /^\d+$/.test(raw) ? Number(raw) : NaN
+  const value = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : NaN
   if (value >= min && value <= max) return value
   throw new HttpError(StatusCodes.BAD_REQUEST, `${name} must be an integer from ${min} to ${max}`)
 }
@@ -66,7 +55,7 @@ function listTasks(store) {
 /** @param {TaskStore} store @returns {import('express').RequestHandler} */
 function createTask(store) {
   return (req, res) => {
-    const task = store.create(requireValid(validateCreatePayload(req.body)))
+    const task = store.create(req.body)
     if (!task) throw new HttpError(StatusCodes.INSUFFICIENT_STORAGE, 'Task store capacity reached')
     res.status(StatusCodes.CREATED).json(task)
   }
@@ -82,8 +71,7 @@ function getTask(store) {
 /** @param {TaskStore} store @returns {ItemHandler} */
 function patchTask(store) {
   return (req, res) => {
-    const patch = requireValid(validatePatchPayload(req.body))
-    res.json(requireTask(store.update(taskIdFromPath(req.path), patch)))
+    res.json(requireTask(store.update(taskIdFromPath(req.path), req.body)))
   }
 }
 

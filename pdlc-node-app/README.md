@@ -27,6 +27,11 @@ All task endpoints accept and return `application/json` using an in-memory store
 ### Example: `PATCH /api/tasks/:id`
 
 ```sh
+# On a fresh server, create task 1 first.
+curl -X POST http://127.0.0.1:3000/api/tasks \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Review"}'
+
 curl -X PATCH http://127.0.0.1:3000/api/tasks/1 \
   -H 'Content-Type: application/json' \
   -d '{"title": "Complete PR review validation", "completed": true}'
@@ -53,7 +58,7 @@ Response (`200 OK`):
 - `404 Not Found`: `{"error": "Task not found"}` when the payload is valid but `:id` does not exist.
 - `405 Method Not Allowed`: `{"error": "Method not allowed"}` with an `Allow` header. `HEAD` is supported wherever `GET` is.
 - `413 Payload Too Large`: `{"error": "Request body too large"}` when the body exceeds 16 KB (16384 bytes). The connection is closed.
-- `415 Unsupported Media Type`: `{"error": "Content-Type must be application/json"}` when `POST` or `PATCH` lacks an `application/json` media type.
+- `415 Unsupported Media Type`: `{"error": "Content-Type must be application/json"}` when `POST` or `PATCH` does not use `application/json` with at most an optional UTF-8 charset.
 - `507 Insufficient Storage`: `{"error": "Task store capacity reached"}` when the store already holds 10,000 tasks.
 - `500 Internal Server Error`: `{"error": "Internal server error"}` for unexpected failures.
 
@@ -84,3 +89,19 @@ The AI check stays red in mock mode. Enable required checks only after the live
 integration works. Configure human CODEOWNERS, the ruleset and environment
 reviewers in GitHub. The production job is disabled until a deployment script
 exists, the environment is protected, and PDLC_PRODUCTION_ENABLED is true.
+
+### IHTC-4 scope and architecture
+
+Authentication and authorization are not required for PATCH /api/tasks/:id in IHTC-4.
+The in-memory example has no user identity or ownership model. This story does
+not authorize a production deployment.
+
+`createApp(store?)` returns an unstarted Node HTTP server wrapping Express 5.
+Each default instance owns a fresh store. Only `src/server.js` starts listening.
+The HTTP layer owns routing, status codes, pagination and bounded JSON decoding
+(raw-body). The store owns validation, creation order and atomic updates. It
+uses individual lodash helpers and has no dependency on Express. Invalid writes
+throw TaskValidationError before lookup. Missing reads and updates return null,
+as does creation at capacity. Reads and successful writes return copies.
+The item route decodes IDs after matching so malformed percent escapes cannot
+override a PATCH validation error.

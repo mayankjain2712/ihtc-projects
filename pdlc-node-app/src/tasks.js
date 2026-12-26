@@ -1,4 +1,11 @@
-import lodash from 'lodash'
+import inRange from 'lodash/inRange.js'
+import isPlainObject from 'lodash/isPlainObject.js'
+import difference from 'lodash/difference.js'
+import has from 'lodash/has.js'
+import isEmpty from 'lodash/isEmpty.js'
+import clone from 'lodash/clone.js'
+
+export class TaskValidationError extends TypeError {}
 
 /**
  * @typedef {{ id: string, title: string, completed: boolean }} Task
@@ -12,11 +19,11 @@ import lodash from 'lodash'
  */
 /**
  * @typedef {object} TaskStore
- * @property {(input: TaskInput) => Task | null} create Returns null when the store is full.
+ * @property {(input: unknown) => Task | null} create Returns null when the store is full.
  * @property {(page: Page) => Task[]} list
  * @property {() => number} count
  * @property {(id: string) => Task | null} get
- * @property {(id: string, patch: TaskPatch) => Task | null} update
+ * @property {(id: string, patch: unknown) => Task | null} update
  */
 
 const ALLOWED_KEYS = ['title', 'completed']
@@ -27,7 +34,7 @@ const DEFAULT_MAX_TASKS = 10000
 function validateTitle(value) {
   if (typeof value !== 'string') return { error: 'Title must be a string' }
   const title = value.trim()
-  if (!lodash.inRange([...title].length, 1, MAX_TITLE_LENGTH + 1)) {
+  if (!inRange([...title].length, 1, MAX_TITLE_LENGTH + 1)) {
     return { error: 'Title must be 1-200 characters after trimming' }
   }
   return { value: title }
@@ -35,9 +42,9 @@ function validateTitle(value) {
 
 /** @param {unknown} body @returns {Result<Record<string, unknown>>} */
 function validateShape(body) {
-  if (!lodash.isPlainObject(body)) return { error: 'Request body must be a JSON object' }
+  if (!isPlainObject(body)) return { error: 'Request body must be a JSON object' }
   const fields = /** @type {Record<string, unknown>} */ (body)
-  const unknownKeys = lodash.difference(Object.keys(fields), ALLOWED_KEYS)
+  const unknownKeys = difference(Object.keys(fields), ALLOWED_KEYS)
   if (unknownKeys.length > 0) return { error: `Unknown field: ${unknownKeys[0]}` }
   return { value: fields }
 }
@@ -45,17 +52,17 @@ function validateShape(body) {
 /** @param {Record<string, unknown>} fields @returns {Result<TaskPatch>} */
 function validateFields(fields) {
   const patch = /** @type {TaskPatch} */ ({ ...fields })
-  if (lodash.has(fields, 'title')) {
+  if (has(fields, 'title')) {
     const title = validateTitle(fields.title)
     if ('error' in title) return title
     patch.title = title.value
   }
-  const validCompleted = !lodash.has(fields, 'completed') || typeof fields.completed === 'boolean'
+  const validCompleted = !has(fields, 'completed') || typeof fields.completed === 'boolean'
   return validCompleted ? { value: patch } : { error: 'Completed must be a boolean' }
 }
 
 /** @param {unknown} body @returns {Result<TaskInput>} */
-export function validateCreatePayload(body) {
+function validateCreatePayload(body) {
   const shape = validateShape(body)
   if ('error' in shape) return shape
   const fields = validateFields(shape.value)
@@ -65,10 +72,10 @@ export function validateCreatePayload(body) {
 }
 
 /** @param {unknown} body @returns {Result<TaskPatch>} */
-export function validatePatchPayload(body) {
+function validatePatchPayload(body) {
   const shape = validateShape(body)
   if ('error' in shape) return shape
-  if (lodash.isEmpty(shape.value)) {
+  if (isEmpty(shape.value)) {
     return { error: 'At least one field (title or completed) is required' }
   }
   return validateFields(shape.value)
@@ -80,7 +87,7 @@ export function validatePatchPayload(body) {
  * @returns {T}
  */
 function unwrap(result) {
-  if ('error' in result) throw new TypeError(result.error)
+  if ('error' in result) throw new TaskValidationError(result.error)
   return result.value
 }
 
@@ -128,7 +135,7 @@ export function createTaskStore({ maxTasks = DEFAULT_MAX_TASKS } = {}) {
     create: makeCreate(tasks, maxTasks),
     list: (page) => listPage(tasks, page),
     count: () => tasks.size,
-    get: (id) => lodash.clone(tasks.get(id)) ?? null,
+    get: (id) => clone(tasks.get(id)) ?? null,
     update: makeUpdate(tasks),
   }
 }

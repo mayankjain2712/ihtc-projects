@@ -1,6 +1,6 @@
 import { TextDecoder } from 'node:util'
 import { StatusCodes } from 'http-status-codes'
-import lodash from 'lodash'
+import get from 'lodash/get.js'
 import getRawBody from 'raw-body'
 import { HttpError } from './errors.js'
 
@@ -9,7 +9,7 @@ const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
 
 /** @param {unknown} err @returns {HttpError} */
 function toBodyError(err) {
-  if (lodash.get(err, 'type') === 'entity.too.large') {
+  if (get(err, 'type') === 'entity.too.large') {
     return new HttpError(StatusCodes.REQUEST_TOO_LONG, 'Request body too large')
   }
   return new HttpError(StatusCodes.BAD_REQUEST, 'Invalid request stream')
@@ -26,8 +26,9 @@ function parseJsonBuffer(buffer) {
 
 /** @param {string | undefined} header */
 function requireJsonContentType(header) {
-  const mime = header?.split(';')[0]?.trim().toLowerCase()
-  if (mime !== 'application/json') {
+  const [mime, charset, extra] = (header ?? '').toLowerCase().split(';')
+  const validCharset = charset === undefined || ['charset=utf-8', 'charset="utf-8"'].includes(charset.trim())
+  if (mime.trim() !== 'application/json' || !validCharset || extra !== undefined) {
     throw new HttpError(StatusCodes.UNSUPPORTED_MEDIA_TYPE, 'Content-Type must be application/json')
   }
 }

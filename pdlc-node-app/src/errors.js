@@ -1,3 +1,4 @@
+import { TaskValidationError } from './tasks.js'
 import process from 'node:process'
 import { StatusCodes } from 'http-status-codes'
 
@@ -11,8 +12,9 @@ export class HttpError extends Error {
 
 /** @param {unknown} err @returns {HttpError} */
 function toHttpError(err) {
+  if (err instanceof TaskValidationError) return new HttpError(StatusCodes.BAD_REQUEST, err.message)
   if (err instanceof HttpError) return err
-  const message = err instanceof Error ? err.message : String(err)
+  const message = err instanceof Error ? err.name : 'Unknown failure'
   process.stderr.write(`Unexpected error: ${message}\n`)
   return new HttpError(StatusCodes.INTERNAL_SERVER_ERROR, 'Internal server error')
 }
