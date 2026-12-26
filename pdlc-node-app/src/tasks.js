@@ -1,110 +1,134 @@
+import lodash from 'lodash'
+
 /**
  * @typedef {{ id: string, title: string, completed: boolean }} Task
- * @typedef {{ title?: string, completed?: boolean }} TaskPatch
- * @typedef {{ value: TaskPatch } | { error: string }} PatchValidationResult
- * @typedef {{ value: { title: string, completed: boolean } } | { error: string }} CreateValidationResult
+ * @typedef {{ title: string, completed: boolean }} TaskInput
+ * @typedef {Partial<TaskInput>} TaskPatch
+ * @typedef {{ limit: number, offset: number }} Page
+ */
+/**
+ * @template T
+ * @typedef {{ value: T } | { error: string }} Result
+ */
+/**
+ * @typedef {object} TaskStore
+ * @property {(input: TaskInput) => Task | null} create Returns null when the store is full.
+ * @property {(page: Page) => Task[]} list
+ * @property {() => number} count
+ * @property {(id: string) => Task | null} get
+ * @property {(id: string, patch: TaskPatch) => Task | null} update
  */
 
-const ALLOWED_KEYS = new Set(['title', 'completed'])
+const ALLOWED_KEYS = ['title', 'completed']
+const MAX_TITLE_LENGTH = 200
 const DEFAULT_MAX_TASKS = 10000
 
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-function isPlainObject(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/** @param {Record<string, unknown>} obj @returns {string | null} */
-function findUnknownKey(obj) {
-  return Object.keys(obj).find((key) => !ALLOWED_KEYS.has(key)) ?? null
-}
-
-/** @param {unknown} value @returns {{ value: string } | { error: string }} */
-export function validateTitle(value) {
-  if (typeof value !== 'string') return { error: 'Title must be a string' }
-  const trimmed = value.trim()
-  if (trimmed.length < 1 || trimmed.length > 200) {
+/** @param {unknown} value @returns {Result<string>} */
+function validateTitle(value) {
+  if (!lodash.isString(value)) return { error: 'Title must be a string' }
+  const title = value.trim()
+  if (!lodash.inRange(title.length, 1, MAX_TITLE_LENGTH + 1)) {
     return { error: 'Title must be 1-200 characters after trimming' }
   }
-  return { value: trimmed }
+  return { value: title }
 }
 
-/** @param {unknown} value @returns {{ value: boolean } | { error: string }} */
-export function validateCompleted(value) {
-  if (typeof value !== 'boolean') return { error: 'Completed must be a boolean' }
-  return { value }
+/** @param {unknown} body @returns {Result<Record<string, unknown>>} */
+function validateShape(body) {
+  if (!lodash.isPlainObject(body)) return { error: 'Request body must be a JSON object' }
+  const fields = /** @type {Record<string, unknown>} */ (body)
+  const unknownKeys = lodash.difference(Object.keys(fields), ALLOWED_KEYS)
+  if (unknownKeys.length > 0) return { error: `Unknown field: ${unknownKeys[0]}` }
+  return { value: fields }
 }
 
-/** @param {unknown} body @returns {CreateValidationResult} */
-export function validateCreatePayload(body) {
-  if (!isPlainObject(body)) return { error: 'Request body must be a JSON object' }
-  const unknown = findUnknownKey(body)
-  if (unknown !== null) return { error: `Unknown field: ${unknown}` }
-  const title = validateTitle(body.title)
-  if ('error' in title) return title
-  if (!('completed' in body)) return { value: { title: title.value, completed: false } }
-  const completed = validateCompleted(body.completed)
-  if ('error' in completed) return completed
-  return { value: { title: title.value, completed: completed.value } }
-}
-
-/** @param {Record<string, unknown>} body @returns {PatchValidationResult} */
-function buildPatch(body) {
-  /** @type {TaskPatch} */
-  const patch = {}
-  if ('title' in body) {
-    const title = validateTitle(body.title)
+/** @param {Record<string, unknown>} fields @returns {Result<TaskPatch>} */
+function validateFields(fields) {
+  const patch = /** @type {TaskPatch} */ ({ ...fields })
+  if (lodash.has(fields, 'title')) {
+    const title = validateTitle(fields.title)
     if ('error' in title) return title
     patch.title = title.value
   }
-  if ('completed' in body) {
-    const completed = validateCompleted(body.completed)
-    if ('error' in completed) return completed
-    patch.completed = completed.value
-  }
-  return { value: patch }
+  const validCompleted = !lodash.has(fields, 'completed') || lodash.isBoolean(fields.completed)
+  return validCompleted ? { value: patch } : { error: 'Completed must be a boolean' }
 }
 
-/** @param {unknown} body @returns {PatchValidationResult} */
+/** @param {unknown} body @returns {Result<TaskInput>} */
+export function validateCreatePayload(body) {
+  const shape = validateShape(body)
+  if ('error' in shape) return shape
+  const fields = validateFields(shape.value)
+  if ('error' in fields) return fields
+  const { title, completed = false } = fields.value
+  return title === undefined ? { error: 'Title is required' } : { value: { title, completed } }
+}
+
+/** @param {unknown} body @returns {Result<TaskPatch>} */
 export function validatePatchPayload(body) {
-  if (!isPlainObject(body)) return { error: 'Request body must be a JSON object' }
-  const keys = Object.keys(body)
-  if (keys.length === 0) return { error: 'At least one field (title or completed) is required' }
-  const unknown = findUnknownKey(body)
-  if (unknown !== null) return { error: `Unknown field: ${unknown}` }
-  return buildPatch(body)
+  const shape = validateShape(body)
+  if ('error' in shape) return shape
+  if (lodash.isEmpty(shape.value)) {
+    return { error: 'At least one field (title or completed) is required' }
+  }
+  return validateFields(shape.value)
 }
 
-/** @param {{ maxTasks?: number }} [options] */
-export function createTaskStore(options = {}) {
-  const maxTasks = options.maxTasks ?? DEFAULT_MAX_TASKS
+/**
+ * @template T
+ * @param {Result<T>} result
+ * @returns {T}
+ */
+function unwrap(result) {
+  if ('error' in result) throw new TypeError(result.error)
+  return result.value
+}
+
+/** @param {Map<string, Task>} tasks @param {Page} page @returns {Task[]} */
+function listPage(tasks, { limit, offset }) {
+  /** @type {Task[]} */
+  const page = []
+  let index = 0
+  for (const task of tasks.values()) {
+    if (page.length >= limit) break
+    if (index++ >= offset) page.push({ ...task })
+  }
+  return page
+}
+
+/** @param {Map<string, Task>} tasks @param {number} maxTasks @returns {TaskStore['create']} */
+function makeCreate(tasks, maxTasks) {
+  let nextId = 1
+  return (input) => {
+    const fields = unwrap(validateCreatePayload(input))
+    if (tasks.size >= maxTasks) return null
+    const task = { id: String(nextId++), ...fields }
+    tasks.set(task.id, task)
+    return { ...task }
+  }
+}
+
+/** @param {Map<string, Task>} tasks @returns {TaskStore['update']} */
+function makeUpdate(tasks) {
+  return (id, patch) => {
+    const fields = unwrap(validatePatchPayload(patch))
+    const existing = tasks.get(id)
+    if (!existing) return null
+    const updated = { ...existing, ...fields }
+    tasks.set(id, updated)
+    return { ...updated }
+  }
+}
+
+/** @param {{ maxTasks?: number }} [options] @returns {TaskStore} */
+export function createTaskStore({ maxTasks = DEFAULT_MAX_TASKS } = {}) {
   /** @type {Map<string, Task>} */
   const tasks = new Map()
-  let nextId = 1
-
   return {
-    /** @param {{ title: string, completed: boolean }} input @returns {Task | null} */
-    create(input) {
-      if (tasks.size >= maxTasks) return null
-      const task = { id: String(nextId++), title: input.title, completed: input.completed }
-      tasks.set(task.id, task)
-      return { ...task }
-    },
-    /** @returns {Task[]} */
-    list() {
-      return Array.from(tasks.values(), (task) => ({ ...task }))
-    },
-    /** @param {string} id @returns {Task | null} */
-    get(id) {
-      const task = tasks.get(id)
-      return task ? { ...task } : null
-    },
-    /** @param {string} id @param {TaskPatch} patch @returns {Task | null} */
-    update(id, patch) {
-      const existing = tasks.get(id)
-      if (!existing) return null
-      const updated = { ...existing, ...patch, id: existing.id }
-      tasks.set(id, updated)
-      return { ...updated }
-    },
+    create: makeCreate(tasks, maxTasks),
+    list: (page) => listPage(tasks, page),
+    count: () => tasks.size,
+    get: (id) => lodash.clone(tasks.get(id)) ?? null,
+    update: makeUpdate(tasks),
   }
 }

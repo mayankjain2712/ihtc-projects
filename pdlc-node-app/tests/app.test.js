@@ -3,8 +3,9 @@ import { test, before, after } from 'node:test'
 import { once } from 'node:events'
 import { fetch } from './http.js'
 import { createApp } from '../src/app.js'
+import { createTaskStore } from '../src/tasks.js'
 
-const app = createApp()
+const app = createApp(createTaskStore())
 before(async () => {
   app.listen(0, '127.0.0.1')
   await once(app, 'listening')

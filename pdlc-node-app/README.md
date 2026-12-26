@@ -1,7 +1,7 @@
 # PDLC Node app
 
-A Node.js 24 JSON API with no runtime dependencies. Use this directory as
-the Git and IDE root. The PDLC framework is bundled locally.
+A Node.js 24 JSON API built on Express 5, with lodash, http-status-codes and
+raw-body. Use this directory as the Git and IDE root. The PDLC framework is bundled locally.
 
 ## Local development
 
@@ -13,14 +13,14 @@ npm start
 
 Open http://127.0.0.1:3000/ or request `GET /health` for `{"status":"ok"}`.
 Use `npm run dev` for automatic reload. HOST and PORT override the defaults.
-The test suite uses a temporary loopback port. Coverage measures `src/app.js` and `src/tasks.js`.
+The test suite uses a temporary loopback port. Coverage measures `src`, except `src/server.js`.
 
 ## Tasks API
 
 All task endpoints accept and return `application/json` using an in-memory store.
 
 - `POST /api/tasks` — Create a task (`{"title": "...", "completed": false}`). Returns `201`.
-- `GET /api/tasks` — List all tasks. Returns `200`.
+- `GET /api/tasks?limit=100&offset=0` — List tasks in creation order. `limit` is 1–100 (default 100) and `offset` defaults to 0. Returns `200` with an array; the `X-Total-Count` header holds the total number of tasks.
 - `GET /api/tasks/:id` — Fetch a single task by ID. Returns `200` or `404`.
 - `PATCH /api/tasks/:id` — Partially update a task's `title`, `completed`, or both. Returns `200` with the complete updated task.
 
@@ -50,7 +50,10 @@ Response (`200 OK`):
 - Updates are atomic: if any field is invalid, the task is unchanged.
 - `400 Bad Request`: `{"error": "..."}` for malformed JSON, empty objects, unknown fields, arrays, `null`, or invalid field values (validated before lookup).
 - `404 Not Found`: `{"error": "Task not found"}` when the payload is valid but `:id` does not exist.
-- `405 Method Not Allowed`: `{"error": "Method not allowed"}` with an `Allow` header.
+- `405 Method Not Allowed`: `{"error": "Method not allowed"}` with an `Allow` header. `HEAD` is supported wherever `GET` is.
+- `413 Payload Too Large`: `{"error": "Request body too large"}` when the body exceeds 16 KB (16384 bytes). The connection is closed.
+- `507 Insufficient Storage`: `{"error": "Task store capacity reached"}` when the store already holds 10,000 tasks.
+- `500 Internal Server Error`: `{"error": "Internal server error"}` for unexpected failures.
 
 ## PDLC
 

@@ -1,0 +1,88 @@
+import { StatusCodes } from 'http-status-codes'
+import lodash from 'lodash'
+import { HttpError, methodNotAllowed } from './errors.js'
+import { parseJsonBody } from './json-body.js'
+import { validateCreatePayload, validatePatchPayload } from './tasks.js'
+
+/** @typedef {import('./tasks.js').TaskStore} TaskStore */
+/** @typedef {import('express').RequestHandler<{ id: string }>} ItemHandler */
+
+const MAX_PAGE_SIZE = 100
+
+/**
+ * @template T
+ * @param {import('./tasks.js').Result<T>} result
+ * @returns {T}
+ */
+function requireValid(result) {
+  if ('error' in result) throw new HttpError(StatusCodes.BAD_REQUEST, result.error)
+  return result.value
+}
+
+/** @param {import('./tasks.js').Task | null} task */
+function requireTask(task) {
+  if (!task) throw new HttpError(StatusCodes.NOT_FOUND, 'Task not found')
+  return task
+}
+
+/**
+ * @param {unknown} raw
+ * @param {{ name: string, fallback: number, min: number, max: number }} rule
+ */
+function parseCount(raw, { name, fallback, min, max }) {
+  if (raw === undefined) return fallback
+  const value = lodash.isString(raw) && /^\d+$/.test(raw) ? Number(raw) : NaN
+  if (value >= min && value <= max) return value
+  throw new HttpError(StatusCodes.BAD_REQUEST, `${name} must be an integer from ${min} to ${max}`)
+}
+
+/** @param {import('express').Request['query']} query */
+function parsePage(query) {
+  const limit = { name: 'limit', fallback: MAX_PAGE_SIZE, min: 1, max: MAX_PAGE_SIZE }
+  const offset = { name: 'offset', fallback: 0, min: 0, max: Number.MAX_SAFE_INTEGER }
+  return { limit: parseCount(query.limit, limit), offset: parseCount(query.offset, offset) }
+}
+
+/** @param {TaskStore} store @returns {import('express').RequestHandler} */
+function listTasks(store) {
+  return (req, res) => {
+    const tasks = store.list(parsePage(req.query))
+    res.set('X-Total-Count', String(store.count())).json(tasks)
+  }
+}
+
+/** @param {TaskStore} store @returns {import('express').RequestHandler} */
+function createTask(store) {
+  return (req, res) => {
+    const task = store.create(requireValid(validateCreatePayload(req.body)))
+    if (!task) throw new HttpError(StatusCodes.INSUFFICIENT_STORAGE, 'Task store capacity reached')
+    res.status(StatusCodes.CREATED).json(task)
+  }
+}
+
+/** @param {TaskStore} store @returns {ItemHandler} */
+function getTask(store) {
+  return (req, res) => {
+    res.json(requireTask(store.get(req.params.id)))
+  }
+}
+
+/** @param {TaskStore} store @returns {ItemHandler} */
+function patchTask(store) {
+  return (req, res) => {
+    const patch = requireValid(validatePatchPayload(req.body))
+    res.json(requireTask(store.update(req.params.id, patch)))
+  }
+}
+
+/** Express serves HEAD through the GET handlers. @param {import('express').Express} app @param {TaskStore} store */
+export function registerTaskRoutes(app, store) {
+  app.route('/api/tasks')
+    .get(listTasks(store))
+    .post(parseJsonBody, createTask(store))
+    .all(methodNotAllowed('GET, HEAD, POST'))
+  app.route('/api/tasks/:id')
+    .get(getTask(store))
+    .patch(parseJsonBody, patchTask(store))
+    .all(methodNotAllowed('GET, HEAD, PATCH'))
+}
