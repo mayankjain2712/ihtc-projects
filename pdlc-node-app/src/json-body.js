@@ -49,7 +49,6 @@ export async function parseJsonBody(req, res, next) {
     buffer = await getRawBody(req, options)
   } catch (err) {
     res.set('Connection', 'close')
-    req.resume()
     throw toBodyError(err)
   }
   req.body = parseJsonBuffer(buffer)

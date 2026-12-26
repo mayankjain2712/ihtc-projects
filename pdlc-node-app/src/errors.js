@@ -1,3 +1,4 @@
+import process from 'node:process'
 import { StatusCodes } from 'http-status-codes'
 
 export class HttpError extends Error {
@@ -11,6 +12,8 @@ export class HttpError extends Error {
 /** @param {unknown} err @returns {HttpError} */
 function toHttpError(err) {
   if (err instanceof HttpError) return err
+  const message = err instanceof Error ? err.message : String(err)
+  process.stderr.write(`Unexpected error: ${message}\n`)
   return new HttpError(StatusCodes.INTERNAL_SERVER_ERROR, 'Internal server error')
 }
 

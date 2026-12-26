@@ -53,6 +53,7 @@ Response (`200 OK`):
 - `404 Not Found`: `{"error": "Task not found"}` when the payload is valid but `:id` does not exist.
 - `405 Method Not Allowed`: `{"error": "Method not allowed"}` with an `Allow` header. `HEAD` is supported wherever `GET` is.
 - `413 Payload Too Large`: `{"error": "Request body too large"}` when the body exceeds 16 KB (16384 bytes). The connection is closed.
+- `415 Unsupported Media Type`: `{"error": "Content-Type must be application/json"}` when `POST` or `PATCH` lacks an `application/json` media type.
 - `507 Insufficient Storage`: `{"error": "Task store capacity reached"}` when the store already holds 10,000 tasks.
 - `500 Internal Server Error`: `{"error": "Internal server error"}` for unexpected failures.
 
