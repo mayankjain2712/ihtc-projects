@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { createServer } from 'node:http'
 import { createTaskStore, validateCreatePayload, validatePatchPayload } from './tasks.js'
 
@@ -13,17 +14,30 @@ function sendJson(res, status, payload, headers = {}) {
   res.writeHead(status, headers).end(JSON.stringify(payload))
 }
 
-/** @param {import('node:http').IncomingMessage} req @returns {Promise<{ value: unknown } | { error: string }>} */
+/** @param {import('node:http').IncomingMessage} req @returns {Promise<{ value: unknown } | { error: string, status: number }>} */
 async function readJsonBody(req) {
-  let raw = ''
-  for await (const chunk of req) {
-    raw += chunk
-    if (raw.length > MAX_BODY_BYTES) return { error: 'Request body too large' }
-  }
+  /** @type {Buffer[]} */
+  const chunks = []
+  let totalBytes = 0
+  let tooLarge = false
   try {
-    return { value: JSON.parse(raw) }
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      totalBytes += buf.length
+      if (totalBytes > MAX_BODY_BYTES) {
+        tooLarge = true
+      } else {
+        chunks.push(buf)
+      }
+    }
   } catch {
-    return { error: 'Invalid JSON body' }
+    return { error: 'Invalid request stream', status: 400 }
+  }
+  if (tooLarge) return { error: 'Request body too large', status: 413 }
+  try {
+    return { value: JSON.parse(Buffer.concat(chunks).toString('utf8')) }
+  } catch {
+    return { error: 'Invalid JSON body', status: 400 }
   }
 }
 
@@ -52,10 +66,12 @@ async function handleTaskCollection(req, res, store) {
     return sendJson(res, 405, { error: 'Method not allowed' }, { Allow: 'GET, POST' })
   }
   const parsed = await readJsonBody(req)
-  if ('error' in parsed) return sendJson(res, 400, parsed)
+  if ('error' in parsed) return sendJson(res, parsed.status, { error: parsed.error })
   const validated = validateCreatePayload(parsed.value)
-  if ('error' in validated) return sendJson(res, 400, validated)
-  return sendJson(res, 201, store.create(validated.value))
+  if ('error' in validated) return sendJson(res, 400, { error: validated.error })
+  const created = store.create(validated.value)
+  if (!created) return sendJson(res, 507, { error: 'Task store capacity reached' })
+  return sendJson(res, 201, created)
 }
 
 /**
@@ -66,9 +82,9 @@ async function handleTaskCollection(req, res, store) {
  */
 async function handleTaskPatch(req, res, store, id) {
   const parsed = await readJsonBody(req)
-  if ('error' in parsed) return sendJson(res, 400, parsed)
+  if ('error' in parsed) return sendJson(res, parsed.status, { error: parsed.error })
   const validated = validatePatchPayload(parsed.value)
-  if ('error' in validated) return sendJson(res, 400, validated)
+  if ('error' in validated) return sendJson(res, 400, { error: validated.error })
   const updated = store.update(id, validated.value)
   if (!updated) return sendJson(res, 404, { error: 'Task not found' })
   return sendJson(res, 200, updated)
@@ -93,18 +109,27 @@ async function handleTaskItem(req, res, store, id) {
 /** @param {string} path @returns {string | null} */
 function matchTaskId(path) {
   const match = /^\/api\/tasks\/([^/]+)$/.exec(path)
-  return match ? decodeURIComponent(match[1]) : null
+  if (!match) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return match[1]
+  }
 }
 
-export function createApp() {
-  const store = createTaskStore()
+/** @param {ReturnType<typeof createTaskStore>} [store] */
+export function createApp(store = createTaskStore()) {
   return createServer(async (req, res) => {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    const path = req.url?.split('?')[0] ?? '/'
-    if (path === '/' || path === '/health') return handleBaseRoute(req, res, path)
-    if (path === '/api/tasks') return handleTaskCollection(req, res, store)
-    const taskId = matchTaskId(path)
-    if (taskId) return handleTaskItem(req, res, store, taskId)
-    sendJson(res, 404, { error: 'Not found' })
+    try {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8')
+      const path = req.url?.split('?')[0] ?? '/'
+      if (path === '/' || path === '/health') return handleBaseRoute(req, res, path)
+      if (path === '/api/tasks') return await handleTaskCollection(req, res, store)
+      const taskId = matchTaskId(path)
+      if (taskId !== null) return await handleTaskItem(req, res, store, taskId)
+      sendJson(res, 404, { error: 'Not found' })
+    } catch {
+      if (!res.headersSent) sendJson(res, 500, { error: 'Internal server error' })
+    }
   })
 }

@@ -6,6 +6,7 @@
  */
 
 const ALLOWED_KEYS = new Set(['title', 'completed'])
+const DEFAULT_MAX_TASKS = 10000
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isPlainObject(value) {
@@ -37,7 +38,7 @@ export function validateCompleted(value) {
 export function validateCreatePayload(body) {
   if (!isPlainObject(body)) return { error: 'Request body must be a JSON object' }
   const unknown = findUnknownKey(body)
-  if (unknown) return { error: `Unknown field: ${unknown}` }
+  if (unknown !== null) return { error: `Unknown field: ${unknown}` }
   const title = validateTitle(body.title)
   if ('error' in title) return title
   if (!('completed' in body)) return { value: { title: title.value, completed: false } }
@@ -69,18 +70,21 @@ export function validatePatchPayload(body) {
   const keys = Object.keys(body)
   if (keys.length === 0) return { error: 'At least one field (title or completed) is required' }
   const unknown = findUnknownKey(body)
-  if (unknown) return { error: `Unknown field: ${unknown}` }
+  if (unknown !== null) return { error: `Unknown field: ${unknown}` }
   return buildPatch(body)
 }
 
-export function createTaskStore() {
+/** @param {{ maxTasks?: number }} [options] */
+export function createTaskStore(options = {}) {
+  const maxTasks = options.maxTasks ?? DEFAULT_MAX_TASKS
   /** @type {Map<string, Task>} */
   const tasks = new Map()
   let nextId = 1
 
   return {
-    /** @param {{ title: string, completed: boolean }} input @returns {Task} */
+    /** @param {{ title: string, completed: boolean }} input @returns {Task | null} */
     create(input) {
+      if (tasks.size >= maxTasks) return null
       const task = { id: String(nextId++), title: input.title, completed: input.completed }
       tasks.set(task.id, task)
       return { ...task }

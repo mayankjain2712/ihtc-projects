@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { URL } from 'node:url'
 import { test, before, after } from 'node:test'
 import { once } from 'node:events'
@@ -97,15 +97,20 @@ test('IHTC-4-AC-4: completed accepts only JSON booleans', async () => {
   }
 })
 
-test('IHTC-4-AC-5: empty objects, unknown fields, arrays, null, and malformed JSON return 400', async () => {
+test('IHTC-4-AC-5: empty objects, unknown fields, empty-key, arrays, null, and malformed JSON return 400', async () => {
   const task = await createTask('Shape test')
 
-  for (const payload of [{}, { unknown: 'x' }, { title: 'Ok', extra: 1 }, [], null, '{bad json']) {
+  const badPayloads = [{}, { unknown: 'x' }, { '': 1 }, { title: 'Ok', extra: 1 }, [], null, '{bad json']
+  for (const payload of badPayloads) {
     const res = await fetch(app, `/api/tasks/${task.id}`, 'PATCH', payload)
     assert.equal(res.status, 400)
     const body = await readError(res)
     assert.equal(typeof body.error, 'string')
   }
+
+  const oversize = await fetch(app, `/api/tasks/${task.id}`, 'PATCH', { title: 'x'.repeat(20000) })
+  assert.equal(oversize.status, 413)
+  assert.deepEqual(await oversize.json(), { error: 'Request body too large' })
 })
 
 test('IHTC-4-AC-6: updates are atomic when any supplied field is invalid', async () => {
@@ -126,7 +131,7 @@ test('IHTC-4-AC-6: updates are atomic when any supplied field is invalid', async
   })
 })
 
-test('IHTC-4-AC-7: validates payload before lookup; unknown ID returns 404', async () => {
+test('IHTC-4-AC-7: validates payload before lookup; unknown or malformed ID returns 404', async () => {
   const invalidForMissing = await fetch(app, '/api/tasks/nonexistent-id', 'PATCH', {})
   assert.equal(invalidForMissing.status, 400)
 
@@ -135,6 +140,14 @@ test('IHTC-4-AC-7: validates payload before lookup; unknown ID returns 404', asy
   })
   assert.equal(validForMissing.status, 404)
   assert.deepEqual(await validForMissing.json(), { error: 'Task not found' })
+
+  const malformedGet = await fetch(app, '/api/tasks/%')
+  assert.equal(malformedGet.status, 404)
+  assert.deepEqual(await malformedGet.json(), { error: 'Task not found' })
+
+  const malformedPatch = await fetch(app, '/api/tasks/%', 'PATCH', { title: 'Valid title' })
+  assert.equal(malformedPatch.status, 404)
+  assert.deepEqual(await malformedPatch.json(), { error: 'Task not found' })
 })
 
 test('IHTC-4-AC-8: updated values appear in single-task and task-list responses', async () => {
@@ -157,14 +170,22 @@ test('IHTC-4-AC-8: updated values appear in single-task and task-list responses'
   assert.deepEqual(found, { id: task.id, title: 'Visible update', completed: true })
 })
 
-test('IHTC-4-AC-9: existing routes and method/not-found handling remain unchanged', async () => {
+test('IHTC-4-AC-9: existing routes, HEAD, and method/not-found handling remain unchanged', async () => {
   const root = await fetch(app, '/')
   assert.equal(root.status, 200)
   assert.deepEqual(await root.json(), { name: 'pdlc-node-app', health: '/health' })
 
+  const headRoot = await fetch(app, '/', 'HEAD')
+  assert.equal(headRoot.status, 200)
+  assert.equal(await headRoot.text(), '')
+
   const health = await fetch(app, '/health')
   assert.equal(health.status, 200)
   assert.deepEqual(await health.json(), { status: 'ok' })
+
+  const headHealth = await fetch(app, '/health', 'HEAD')
+  assert.equal(headHealth.status, 200)
+  assert.equal(await headHealth.text(), '')
 
   const badMethodCollection = await fetch(app, '/api/tasks', 'DELETE')
   assert.equal(badMethodCollection.status, 405)
@@ -180,7 +201,8 @@ test('IHTC-4-AC-9: existing routes and method/not-found handling remain unchange
 })
 
 test('IHTC-4-AC-10: POST /api/tasks validates payload and handles malformed JSON', async () => {
-  for (const payload of [{}, { title: '   ' }, { title: 'Ok', completed: 'no' }, { title: 'Ok', extra: 1 }, '{bad']) {
+  const badPayloads = [{}, { title: '   ' }, { title: 'Ok', completed: 'no' }, { title: 'Ok', '': 1 }, { title: 'Ok', extra: 1 }, '{bad']
+  for (const payload of badPayloads) {
     const res = await fetch(app, '/api/tasks', 'POST', payload)
     assert.equal(res.status, 400)
     const body = await readError(res)
@@ -188,8 +210,8 @@ test('IHTC-4-AC-10: POST /api/tasks validates payload and handles malformed JSON
   }
 })
 
-test('IHTC-4-AC-11: README documents PATCH /api/tasks/:id, examples, and error responses', () => {
-  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+test('IHTC-4-AC-11: README documents PATCH /api/tasks/:id, examples, and error responses', async () => {
+  const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8')
   assert.match(readme, /PATCH \/api\/tasks\/:id/)
   assert.match(readme, /Task not found/)
   assert.match(readme, /400/)
