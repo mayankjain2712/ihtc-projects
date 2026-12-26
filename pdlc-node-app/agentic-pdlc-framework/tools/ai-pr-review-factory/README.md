@@ -95,11 +95,13 @@ Local Git / external CI / external SDLC factory
      Markdown + JSON + human review
 ```
 
-Agents are independent calls with the same read-only input and task-specific Markdown instructions. The shared skill defines the evidence and output contract. They run sequentially by design, so observed usage can be checked before another request; a parallel executor would need budget reservations and reconciliation. No agent has tools, shell execution, Git credentials, or write access. TypeScript validation and policy are enforced outside the model. The harness does not publish reviews or merge PRs.
+Reviewers run sequentially with read-only context. The factory enforces policies locally and cannot approve or merge.
 
 ## Live review token usage
 
-Each OpenRouter reviewer receives all diff hunks and requirements. The harness removes repeated Git headers, keeps CI checks and revision metadata local, and labels added lines with a numeric reference. The model returns that reference and an exact source excerpt. The harness resolves the path and line locally and checks the excerpt against the original diff. An exact copy of the annotated line is accepted only after matching its reference and source. The validator never searches other lines for a replacement. A failed citation leaves the review incomplete unless corrected. Verified findings, including blockers, remain in the report. Rejection diagnostics identify the finding number and available numeric references without saving the rejected quote.
+Run `npm run plan -- input.json` offline to compare planned context bytes with full context. Counts exclude instructions, schemas and retries. With `routeContext` enabled, security keeps every file. Other agents summarize lockfiles. Architecture and performance summarize tests, and performance summarizes README and changelog edits. Without a responsible reviewer, files stay visible. Only added lines in each reviewer’s own diff are valid citations. Set `routeContext` to false for full diffs.
+
+Failed mandatory checks stop live calls. Unknown checks prevent PASS. Optional `agentOutputTokens` caps also apply to retries, within provider and shared budgets. The default observed cost threshold is $0.50. A request can overshoot it.
 
 Live requests use a strict JSON schema and request low reasoning effort. Use a model that supports structured outputs. Reasoning controls depend on model support. The report includes provider-reported reasoning tokens within the output count. If a breakdown is unavailable the aggregate reasoning and non-reasoning counts are null. The harness never stores reasoning text.
 
@@ -171,3 +173,9 @@ npm run eval -- --live
 Two synthetic cases, expected defect locations and a clean negative case report precision/recall. This is a very small regression smoke set using agent+line matching, not a general quality benchmark. Expand to independently labelled cases before making quality claims or choosing a model.
 
 See docs/assessment.md for the demonstration plan and measurement template.
+
+### GitHub evidence
+
+The adapter checks the head SHA, job IDs, successful tests, unchanged CI workflow and recognized coverage command. Thresholds apply to the reported scope only. Local inputs are caller assertions. Mandatory gaps block PASS. Optional advisories remain visible.
+
+Up to 12 KB of trusted base references may accompany the diff within the input limit. These include imported source blobs and selected review workflow, provider and validator excerpts. They cannot serve as head evidence or citations.
