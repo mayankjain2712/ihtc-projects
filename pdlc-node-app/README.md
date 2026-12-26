@@ -12,7 +12,10 @@ npm start
 ```
 
 Open http://127.0.0.1:3000/ or request `GET /health` for `{"status":"ok"}`.
-Use `npm run dev` for automatic reload. HOST and PORT override the defaults.
+Use `npm run dev` for automatic reload. PORT overrides the default port. HOST accepts only 127.0.0.1, localhost
+(mapped to 127.0.0.1), or ::1. Anyone who can reach this unauthenticated
+server can read and modify any task. Use a trusted local machine only and
+do not expose the listener through proxies or port forwarding.
 The test suite uses a temporary loopback port. Coverage measures `src`, except `src/server.js`.
 
 ## Tasks API

@@ -27,7 +27,7 @@ function parseJsonBuffer(buffer) {
 /** @param {string | undefined} header */
 function requireJsonContentType(header) {
   const [mime, charset, extra] = (header ?? '').toLowerCase().split(';')
-  const validCharset = charset === undefined || ['charset=utf-8', 'charset="utf-8"'].includes(charset.trim())
+  const validCharset = charset === undefined || /^charset=(?:utf-8|"\\?u\\?t\\?f\\?-\\?8")$/.test(charset.trim())
   if (mime.trim() !== 'application/json' || !validCharset || extra !== undefined) {
     throw new HttpError(StatusCodes.UNSUPPORTED_MEDIA_TYPE, 'Content-Type must be application/json')
   }

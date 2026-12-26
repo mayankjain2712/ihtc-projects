@@ -1,6 +1,5 @@
 import inRange from 'lodash/inRange.js'
 import isPlainObject from 'lodash/isPlainObject.js'
-import difference from 'lodash/difference.js'
 import has from 'lodash/has.js'
 import isEmpty from 'lodash/isEmpty.js'
 import clone from 'lodash/clone.js'
@@ -44,8 +43,9 @@ function validateTitle(value) {
 function validateShape(body) {
   if (!isPlainObject(body)) return { error: 'Request body must be a JSON object' }
   const fields = { .../** @type {Record<string, unknown>} */ (body) }
-  const unknownKeys = difference(Object.keys(fields), ALLOWED_KEYS)
-  if (unknownKeys.length > 0) return { error: `Unknown field: ${unknownKeys[0]}` }
+  for (const key of Reflect.ownKeys(fields)) {
+    if (typeof key !== 'string' || !ALLOWED_KEYS.includes(key)) return { error: `Unknown field: ${String(key)}` }
+  }
   return { value: fields }
 }
 

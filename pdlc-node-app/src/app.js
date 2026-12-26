@@ -1,4 +1,6 @@
 import { createServer } from 'node:http'
+import { Buffer } from 'node:buffer'
+import { parse } from 'node:querystring'
 import express from 'express'
 import { handleError, handleNotFound, methodNotAllowed } from './errors.js'
 import { registerTaskRoutes } from './task-routes.js'
@@ -10,17 +12,23 @@ function registerInfoRoute(app, path, payload) {
   app.route(path)
     .get((req, res) => {
       res.setHeader('Content-Type', 'application/json; charset=utf-8')
-      res.end(req.method === 'HEAD' ? undefined : body)
+      res.setHeader('Content-Length', Buffer.byteLength(body))
+      res.end(body)
     })
     .all(methodNotAllowed('GET, HEAD'))
 }
 
 /** Exact path matching and no extra headers, as before Express. @param {import('express').Express} app */
 function configure(app) {
+  app.set('query parser', (/** @type {string} */ query) => parse(query, '&', '=', { maxKeys: 0 }))
   app.enable('strict routing')
   app.enable('case sensitive routing')
   app.disable('x-powered-by')
   app.disable('etag')
+  app.use((req, res, next) => {
+    if (!req.url.startsWith('/')) return handleNotFound(req, res, next)
+    next()
+  })
 }
 
 /** @param {import('./tasks.js').TaskStore} [store] */
