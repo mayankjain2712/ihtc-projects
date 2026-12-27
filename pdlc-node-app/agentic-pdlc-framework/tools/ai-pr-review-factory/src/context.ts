@@ -33,6 +33,12 @@ function summary({raw,path,kind}:Part) {
   return {...counts,versions,integrity,installScripts,otherSources};
 }
 
+// Tells agents an omission is deliberate so they do not report it as missing evidence.
+export function omissionNotice(paths:string[]) {
+  return "\nIntentionally summarized for this agent (another agent reviews the full diff). "+
+    "Do not report these files as a gap or missing evidence: "+paths.join(", ");
+}
+
 function summarize(part:Part, agent:Agent, enabled:Agent[]) {
   if (part.kind==="lock") return agent!=="security" && enabled.includes("security");
   if (part.kind==="test") return enabled.includes("testing") && ["architecture","performance"].includes(agent);
@@ -66,7 +72,7 @@ export function buildPackets(input:ReviewInput, config:Config, compact:boolean) 
         const keep = parts.filter(part=>!summarize(part,agent,config.agents));
         const diff = keep.map(part=>part.raw).join("");
         const context = prefix+"\nChange summaries (counts of changed lines, no citation refs)\n"+
-          JSON.stringify(omitted.map(summary))+"\nDiff\n"+compactDiff(diff);
+          JSON.stringify(omitted.map(summary))+omissionNotice(omitted.map(p=>p.path))+"\nDiff\n"+compactDiff(diff);
         if (Buffer.byteLength(context)<Buffer.byteLength(full)) {
           packet={context,diff,summarized:omitted.map(p=>p.path)};
         }

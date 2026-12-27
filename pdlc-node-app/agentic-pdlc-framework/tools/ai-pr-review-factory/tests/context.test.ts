@@ -39,6 +39,15 @@ test("CI metadata, raw security coverage, lockfile signals and per-agent sizing"
   assert.equal(bytes.security.bytes,fullBytes);
 });
 
+test("summarized packets tell the agent the omission is intentional, full packets do not",()=>{
+  const {packets}=buildPackets(input,config,true);
+  const notice=/Intentionally summarized[^\n]*Do not report[^\n]*app\/tests\/main\.test\.js/;
+  for(const agent of ["architecture","performance"] as const) assert.match(packets.get(agent)!.context,notice);
+  assert.doesNotMatch(packets.get("testing")!.context,/Do not report[^\n]*main\.test\.js/);
+  assert.match(packets.get("testing")!.context,/Do not report[^\n]*package-lock\.json/);
+  assert.doesNotMatch(packets.get("security")!.context,/Intentionally summarized/);
+});
+
 test("never suppress unowned, unusual or deleted files, and allow full-context rollback",()=>{
   for(const policy of [{...config,routeContext:false},{...config,agents:["code"] as const}]) {
     const plan=buildPackets(input,{...policy,agents:[...policy.agents]},true);
