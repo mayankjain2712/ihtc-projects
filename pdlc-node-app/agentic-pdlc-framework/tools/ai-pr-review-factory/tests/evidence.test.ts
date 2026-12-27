@@ -118,3 +118,14 @@ test('app dir is validated and supports root and subfolder layouts',()=>{
   const read=(name:string)=>name==='src/calc.js'?'export const x=1':''
   assert.deepEqual(relatedSources(diff,read,12000,'').map(s=>s.path),['src/calc.js'])
 })
+
+test('unset PDLC_APP_DIR is rejected while an explicit empty value is the repo root',()=>{
+  const saved=process.env.PDLC_APP_DIR
+  try {
+    delete process.env.PDLC_APP_DIR
+    assert.throws(()=>appDir(),/PDLC_APP_DIR/)
+    assert.throws(()=>baseSources('diff --git a/x b/x\n','a'.repeat(40)),/PDLC_APP_DIR/)
+    process.env.PDLC_APP_DIR=''
+    assert.equal(appDir(),'')
+  } finally { process.env.PDLC_APP_DIR=saved }
+})
