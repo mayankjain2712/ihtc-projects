@@ -78,6 +78,8 @@ test('ambiguous, missing and unsafe app folders fail closed',t=>{
   const a=fixture(t,'github.com','app-a')
   cpSync(a.path('app-a'),a.path('app-b'),{recursive:true})
   assert.throws(()=>a.run('--install'),/Ambiguous/)
+  const both=fixture(t); cpSync(both.path('agentic-pdlc-framework'),both.path('sub/agentic-pdlc-framework'),{recursive:true})
+  assert.throws(()=>both.run('--install'),/Ambiguous/)
   const none=fixture(t); rmSync(none.path('agentic-pdlc-framework'),{recursive:true})
   assert.throws(()=>none.run('--install'),/Cannot find/)
   const bad=fixture(t,'github.com','bad name$&')
