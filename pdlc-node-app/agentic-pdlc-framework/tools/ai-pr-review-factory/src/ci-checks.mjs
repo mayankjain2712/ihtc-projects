@@ -2,7 +2,7 @@ import { writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { coverageEvidence, baseSources } from './evidence.mjs'
+import { app, coverageEvidence, baseSources } from './evidence.mjs'
 
 const required = ['tests','lint','sast']
 export function evidence(runs, sha, names) {
@@ -54,7 +54,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       const workflow='.github/workflows/ci.yml'
       const trusted=readFileSync(join(process.env.GITHUB_WORKSPACE,workflow),'utf8')
-      const manifest=JSON.parse(await content((process.env.PDLC_APP_DIR ?? 'pdlc-node-app/')+'package.json'))
+      const manifest=JSON.parse(await content(app+'package.json'))
       coverage=coverageEvidence(input.checks.tests,await content(workflow),trusted,manifest.scripts?.['test:coverage'])
     } catch { console.error('Coverage recipe unavailable; leaving evidence unknown') }
   }

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { posix } from 'node:path'
 
 // Repo-relative app folder with trailing slash, or '' when the app is the repo root.
-const app = process.env.PDLC_APP_DIR ?? 'pdlc-node-app/'
+export const app = process.env.PDLC_APP_DIR ?? 'pdlc-node-app/'
 const factory = app + 'agentic-pdlc-framework/tools/ai-pr-review-factory/'
 const roots = [app + 'src/', factory + 'src/']
 

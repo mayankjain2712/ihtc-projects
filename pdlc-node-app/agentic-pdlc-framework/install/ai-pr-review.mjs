@@ -15,12 +15,19 @@ if (!repo) {
 const workflow = '.github/workflows/ai-pr-review.yml'
 const template = new URL('.github/workflows/ai-pr-review.yml',import.meta.url)
 const suffix = 'agentic-pdlc-framework/tools/ai-pr-review-factory/'
-// The app may live at the repo root or in one subfolder (monorepo).
-const appDir = existsSync(suffix) ? '' :
+// The app may live at the repo root or in exactly one subfolder (monorepo).
+const candidates = existsSync(suffix) ? [''] :
   readdirSync('.',{withFileTypes:true}).filter(d=>d.isDirectory() && !d.isSymbolicLink() &&
-    existsSync(d.name+'/'+suffix)).map(d=>d.name+'/')[0] ?? ''
+    existsSync(d.name+'/'+suffix)).map(d=>d.name+'/').sort()
+if (candidates.length !== 1) {
+  throw Error(candidates.length ? 'Ambiguous app folders: '+candidates.join(', ') :
+    'Cannot find '+suffix+' at the repo root or in one subfolder')
+}
+const appDir = candidates[0]
+// Rendered into YAML and shell contexts: allow only plain path characters.
+if (!/^(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)?$/.test(appDir)) throw Error('Unsafe app folder name: '+appDir)
 const tool = appDir + suffix
-const rendered = Buffer.from(readFileSync(template,'utf8').replaceAll('__APP_DIR__',appDir))
+const rendered = Buffer.from(readFileSync(template,'utf8').replaceAll('__APP_DIR__',()=>appDir))
 const runtime = [
   'package.json','factory.config.json','.gitignore','skills/review-contract.md',
   ...['architecture','code','performance','requirements','security','testing'].map(a=>'agents/'+a+'.md'),
