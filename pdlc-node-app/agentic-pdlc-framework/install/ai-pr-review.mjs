@@ -16,18 +16,22 @@ const workflow = '.github/workflows/ai-pr-review.yml'
 const template = new URL('.github/workflows/ai-pr-review.yml',import.meta.url)
 const suffix = 'agentic-pdlc-framework/tools/ai-pr-review-factory/'
 // The app may live at the repo root or in exactly one subfolder (monorepo).
-const rootTool = existsSync(suffix) && !suffix.split('/').filter(Boolean).some((_,i,a)=>
-  lstatSync(a.slice(0,i+1).join('/')).isSymbolicLink())
-const candidates = [...(rootTool ? [''] : []),
-  ...readdirSync('.',{withFileTypes:true}).filter(d=>d.isDirectory() && !d.isSymbolicLink() &&
-    existsSync(d.name+'/'+suffix)).map(d=>d.name+'/').sort()]
-const preserved = existsSync('.github/workflows/ai-pr-review.yaml') && !existsSync(workflow)
-if (candidates.length !== 1 && !preserved) {
-  throw Error(candidates.length ? 'Ambiguous app folders: '+candidates.map(c=>c||'./').join(', ') :
-    'Cannot find '+suffix+' at the repo root or in one subfolder')
+// Every path segment must be a real directory, never a symlink.
+const realTool = prefix => {
+  const parts = (prefix+suffix).split('/').filter(Boolean)
+  return parts.every((_,i)=>{
+    const stat = lstatSync(parts.slice(0,i+1).join('/'),{throwIfNoEntry:false})
+    return stat?.isDirectory() && !stat.isSymbolicLink()
+  })
 }
+const candidates = ['',...readdirSync('.',{withFileTypes:true}).filter(d=>d.isDirectory() && !d.isSymbolicLink())
+  .map(d=>d.name+'/').sort()].filter(realTool)
+const preserved = existsSync('.github/workflows/ai-pr-review.yaml') && !existsSync(workflow)
+if (candidates.length > 1) throw Error('Ambiguous app folders: '+candidates.map(c=>c||'./').join(', '))
+if (!candidates.length && !preserved) throw Error('Cannot find '+suffix+' at the repo root or in one subfolder')
 const appDir = candidates[0] ?? ''
 // Rendered into YAML and shell contexts: allow only plain path characters.
+// Keep identical to appDir() in the review tool's src/evidence.mjs (contract-tested).
 if (!/^(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)?$/.test(appDir)) throw Error('Unsafe app folder name: '+appDir)
 const tool = appDir + suffix
 const rendered = Buffer.from(readFileSync(template,'utf8').replaceAll('__APP_DIR__',()=>appDir))

@@ -1,4 +1,4 @@
-# Human reviewers required by the PDLC ruleset. Add a second owner so PRs can be approved independently.
-*                          @mayankjain2712
-/.github/                  @mayankjain2712
+# Code owners for the PDLC ruleset.
+*                                      @mayankjain2712
+/.github/                              @mayankjain2712
 /pdlc-node-app/agentic-pdlc-framework/ @mayankjain2712
