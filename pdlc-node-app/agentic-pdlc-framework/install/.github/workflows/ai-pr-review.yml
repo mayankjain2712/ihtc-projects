@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: agentic-pdlc-framework/tools/ai-pr-review-factory
+        working-directory: __APP_DIR__agentic-pdlc-framework/tools/ai-pr-review-factory
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,7 +29,7 @@ jobs:
         id: runtime
         working-directory: .
         run: |
-          tool=agentic-pdlc-framework/tools/ai-pr-review-factory/src
+          tool=__APP_DIR__agentic-pdlc-framework/tools/ai-pr-review-factory/src
           if [[ -f "$tool/github-mcp.mjs" && -f "$tool/cli.ts" && -f "$tool/ci-checks.mjs" ]]; then
             echo "trusted=true" >> "$GITHUB_OUTPUT"
           fi
@@ -49,9 +49,39 @@ jobs:
       - name: Verify CI results for this head
         if: steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
         env:
+          PDLC_APP_DIR: '__APP_DIR__'
           GH_TOKEN: ${{ github.token }}
           CI_JOB_NAMES: ${{ vars.PDLC_CI_JOB_NAMES }}
         run: node src/ci-checks.mjs
+      # Older base revisions read limits only from factory.config.json.
+      - name: Apply environment limits to legacy review runtimes
+        if: steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+        env:
+          OPENROUTER_TIMEOUT_MS: ${{ vars.OPENROUTER_TIMEOUT_MS }}
+          OPENROUTER_MAX_TOKENS: ${{ vars.OPENROUTER_MAX_TOKENS }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const file = 'factory.config.json'
+          const config = JSON.parse(readFileSync(file, 'utf8'))
+          if (Object.hasOwn(config, 'timeoutMs')) {
+            const timeout = process.env.OPENROUTER_TIMEOUT_MS?.trim()
+            if (!timeout || !/^[1-9]\d*$/.test(timeout) || Number(timeout) > 2 ** 31 - 1) {
+              throw Error('Invalid OPENROUTER_TIMEOUT_MS')
+            }
+            config.timeoutMs = Number(timeout)
+          }
+          if (Object.hasOwn(config, 'maxOutputTokens')) {
+            const limit = process.env.OPENROUTER_MAX_TOKENS?.trim()
+            if (!limit || !/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit))) {
+              throw Error('Set OPENROUTER_MAX_TOKENS to a positive integer')
+            }
+            config.maxOutputTokens = Number(limit)
+          }
+          // Dependency changes add large lockfile diffs. Review them in full.
+          config.maxInputBytes = Math.max(config.maxInputBytes, 120000)
+          writeFileSync(file, JSON.stringify(config))
+          JS
       - name: Run review and record verdict
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -60,7 +90,7 @@ jobs:
           OPENROUTER_TIMEOUT_MS: ${{ vars.OPENROUTER_TIMEOUT_MS }}
           OPENROUTER_MAX_TOKENS: ${{ vars.OPENROUTER_MAX_TOKENS }}
           OPENROUTER_REVIEW_MAX_TOKENS: ${{ vars.OPENROUTER_REVIEW_MAX_TOKENS }}
-          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL == 'auto' && 'openrouter/auto' || vars.OPENROUTER_MODEL }}
         run: |
           mode=mock
           if [[ "$LIVE" == true ]]; then mode=live; fi
@@ -84,5 +114,5 @@ jobs:
         if: always()
         with:
           name: ai-review-${{ github.event.pull_request.number }}-${{ github.run_attempt }}
-          path: agentic-pdlc-framework/tools/ai-pr-review-factory/runs/review/report.*
+          path: __APP_DIR__agentic-pdlc-framework/tools/ai-pr-review-factory/runs/review/report.*
           retention-days: 7
