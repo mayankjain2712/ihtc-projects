@@ -12,7 +12,11 @@ test('task validation does not call console.log for accepted or rejected writes'
   const updated = await fetch(app, path, 'PATCH', { completed: true })
   assert.equal(updated.status, 200)
   await updated.json()
-  for (const [method, url, valid] of [['POST', '/api/tasks', { title: 'Example' }], ['PATCH', path, { completed: true }]]) {
+  const cases = [
+    { method: 'POST', url: '/api/tasks', valid: { title: 'Example' } },
+    { method: 'PATCH', url: path, valid: { completed: true } }
+  ]
+  for (const { method, url, valid } of cases) {
     const rejected = await fetch(app, url, method, { ...valid, unexpected: 'private' })
     assert.equal(rejected.status, 400)
     await rejected.json()
