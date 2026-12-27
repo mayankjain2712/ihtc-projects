@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, cpSync, writeFileSync, readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, cpSync, writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -77,11 +77,13 @@ test('repo workflow matches the template rendered for its app folder',()=>{
 test('ambiguous, missing and unsafe app folders fail closed',t=>{
   const a=fixture(t,'github.com','app-a')
   cpSync(a.path('app-a'),a.path('app-b'),{recursive:true})
-  assert.throws(()=>a.run('--install'),/Ambiguous/)
+  assert.throws(()=>a.run('--install'),/Error: Ambiguous app folders: app-a\/, app-b\//)
+  assert.ok(!existsSync(a.path(workflow)) && a.git('ls-files')==='')
   const both=fixture(t); cpSync(both.path('agentic-pdlc-framework'),both.path('sub/agentic-pdlc-framework'),{recursive:true})
   assert.throws(()=>both.run('--install'),/Ambiguous/)
   const none=fixture(t); rmSync(none.path('agentic-pdlc-framework'),{recursive:true})
-  assert.throws(()=>none.run('--install'),/Cannot find/)
+  assert.throws(()=>none.run('--install'),/Error: Cannot find/)
+  assert.ok(!existsSync(none.path(workflow)))
   const bad=fixture(t,'github.com','bad name$&')
   assert.throws(()=>bad.run('--install'),/Unsafe/)
 })
@@ -93,4 +95,16 @@ test('underscore app folders and preserved yaml workflows are accepted',t=>{
   mkdirSync(k.path('.github/workflows'),{recursive:true})
   writeFileSync(k.path('.github/workflows/ai-pr-review.yaml'),'custom')
   assert.match(k.run('--install'),/Preserved existing/)
+})
+test('symlinked tool folders are not candidates',t=>{
+  const f=fixture(t,'github.com','real-app')
+  symlinkSync(f.path('real-app'),f.path('linked-app'))
+  f.run('--install')
+  assert.ok(readFileSync(f.path(workflow),'utf8').includes("PDLC_APP_DIR: 'real-app/'"))
+})
+test('app folder pattern matches the review runtime validator',()=>{
+  const re = file=>readFileSync(new URL(file,import.meta.url),'utf8').match(/\^\(\?:\[A-Za-z0-9_\][^\n]*?\)\?\$/)?.[0]
+  const installer = re('ai-pr-review.mjs')
+  assert.ok(installer)
+  assert.equal(installer,re('../tools/ai-pr-review-factory/src/evidence.mjs'))
 })
