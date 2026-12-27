@@ -1,4 +1,3 @@
-import console from 'node:console'
 import inRange from 'lodash/inRange.js'
 import isPlainObject from 'lodash/isPlainObject.js'
 import has from 'lodash/has.js'
@@ -42,7 +41,6 @@ function validateTitle(value) {
 
 /** @param {unknown} body @returns {Result<Record<string, unknown>>} */
 function validateShape(body) {
-  console.log('body', body)
   if (!isPlainObject(body)) return { error: 'Request body must be a JSON object' }
   const fields = { .../** @type {Record<string, unknown>} */ (body) }
   for (const key of Reflect.ownKeys(fields)) {
