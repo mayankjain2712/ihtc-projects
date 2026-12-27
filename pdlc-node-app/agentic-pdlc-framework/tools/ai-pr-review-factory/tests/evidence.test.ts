@@ -113,7 +113,7 @@ test('framework packets include only bounded trusted excerpts outside citation r
 test('app dir is validated and supports root and subfolder layouts',()=>{
   assert.equal(appDir(''),'')
   assert.equal(appDir('my-app/'),'my-app/')
-  for (const bad of [undefined,'my-app','../x/','/abs/','a/b/','a b/','$&/']) assert.throws(()=>appDir(bad as string))
+  for (const bad of [null,'my-app','../x/','/abs/','a/b/','a b/','$&/']) assert.throws(()=>appDir(bad as string))
   const diff='diff --git a/src/main.js b/src/main.js\n--- a/src/main.js\n+++ b/src/main.js\n@@ -1 +1 @@\n import {x} from "./calc.js"\n'
   const read=(name:string)=>name==='src/calc.js'?'export const x=1':''
   assert.deepEqual(relatedSources(diff,read,12000,'').map(s=>s.path),['src/calc.js'])
