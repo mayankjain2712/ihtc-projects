@@ -12,14 +12,18 @@ test('task validation does not call console.log for accepted or rejected writes'
   const updated = await fetch(app, path, 'PATCH', { completed: true })
   assert.equal(updated.status, 200)
   await updated.json()
+  assert.equal(log.mock.callCount(), 0, 'accepted writes logged')
   const cases = [
-    { method: 'POST', url: '/api/tasks', valid: { title: 'Example' } },
-    { method: 'PATCH', url: path, valid: { completed: true } }
+    { method: 'POST', url: '/api/tasks', body: { title: 'Other', unexpected: 'private' } },
+    { method: 'PATCH', url: path, body: { completed: false, unexpected: 'private' } }
   ]
-  for (const { method, url, valid } of cases) {
-    const rejected = await fetch(app, url, method, { ...valid, unexpected: 'private' })
+  for (const { method, url, body } of cases) {
+    const rejected = await fetch(app, url, method, body)
     assert.equal(rejected.status, 400)
     await rejected.json()
+    assert.equal(log.mock.callCount(), 0, `${method} ${url} logged`)
   }
-  assert.equal(log.mock.callCount(), 0)
+  const stored = await fetch(app, path, 'GET')
+  const task = /** @type {{ completed: boolean }} */ (await stored.json())
+  assert.equal(task.completed, true, 'rejected PATCH must not change the task')
 })

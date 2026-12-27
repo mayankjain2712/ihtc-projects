@@ -1,6 +1,6 @@
 {
   "agents": ["code", "security", "architecture", "testing", "requirements", "performance"],
-  "routeContext": true,
+  "routeContext": false,
   "maxInputBytes": 120000,
   "maxCalls": 6,
   "maxObservedCostUsd": 0.50,
