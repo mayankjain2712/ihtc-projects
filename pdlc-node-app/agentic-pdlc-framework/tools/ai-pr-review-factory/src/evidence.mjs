@@ -2,13 +2,18 @@ import { execFileSync } from 'node:child_process'
 import { posix } from 'node:path'
 
 // Repo-relative app folder with trailing slash, or '' when the app is the repo root.
-export const app = process.env.PDLC_APP_DIR ?? 'pdlc-node-app/'
-const factory = app + 'agentic-pdlc-framework/tools/ai-pr-review-factory/'
-const roots = [app + 'src/', factory + 'src/']
+// The workflow always sets PDLC_APP_DIR; an unset or unsafe value fails closed.
+export function appDir(value = process.env.PDLC_APP_DIR) {
+  if (typeof value !== 'string' || !/^(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)?$/.test(value))
+    throw Error('PDLC_APP_DIR must be empty or a single folder name ending in /')
+  return value
+}
 
 // Only Git blobs on the trusted base. Never follow worktree symlinks, run PR
 // code, or turn a filename supplied in a diff into an arbitrary filesystem read.
-export function relatedSources(diff, read, limit = 12000) {
+export function relatedSources(diff, read, limit = 12000, app = appDir()) {
+  const factory = app + 'agentic-pdlc-framework/tools/ai-pr-review-factory/'
+  const roots = [app + 'src/', factory + 'src/']
   const changed = new Set()
   const candidates = new Set()
   for (const block of diff.split(/(?=^diff --git )/m)) {
@@ -49,16 +54,16 @@ export function relatedSources(diff, read, limit = 12000) {
   return result
 }
 
-export function baseSources(diff, sha) {
+export function baseSources(diff, sha, app = appDir()) {
   if (!/^[a-f0-9]{40}$/.test(sha)) return []
-  return relatedSources(diff,path=>{
+  return relatedSources(diff,(path)=>{
     try {
       const spec = sha+':'+path
       const git = (...args)=>execFileSync('git',args,{encoding:'utf8',maxBuffer:16384,stdio:['ignore','pipe','ignore']})
       if (!git('ls-tree',sha,'--',':(top,literal)'+path).startsWith('100644 blob ')) return ''
       return git('cat-file','blob',spec)
     } catch { return '' }
-  })
+  },12000,app)
 }
 
 export function coverageEvidence(tests, headWorkflow, trustedWorkflow, script) {

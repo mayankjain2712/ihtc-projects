@@ -16,11 +16,11 @@ const workflow = '.github/workflows/ai-pr-review.yml'
 const template = new URL('.github/workflows/ai-pr-review.yml',import.meta.url)
 const suffix = 'agentic-pdlc-framework/tools/ai-pr-review-factory/'
 // The app may live at the repo root or in exactly one subfolder (monorepo).
-const candidates = existsSync(suffix) ? [''] :
-  readdirSync('.',{withFileTypes:true}).filter(d=>d.isDirectory() && !d.isSymbolicLink() &&
-    existsSync(d.name+'/'+suffix)).map(d=>d.name+'/').sort()
+const candidates = [...(existsSync(suffix) ? [''] : []),
+  ...readdirSync('.',{withFileTypes:true}).filter(d=>d.isDirectory() && !d.isSymbolicLink() &&
+    existsSync(d.name+'/'+suffix)).map(d=>d.name+'/').sort()]
 if (candidates.length !== 1) {
-  throw Error(candidates.length ? 'Ambiguous app folders: '+candidates.join(', ') :
+  throw Error(candidates.length ? 'Ambiguous app folders: '+candidates.map(c=>c||'./').join(', ') :
     'Cannot find '+suffix+' at the repo root or in one subfolder')
 }
 const appDir = candidates[0]
