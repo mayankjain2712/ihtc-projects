@@ -49,6 +49,7 @@ jobs:
       - name: Verify CI results for this head
         if: steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
         env:
+          PDLC_APP_DIR: 'pdlc-node-app/'
           GH_TOKEN: ${{ github.token }}
           CI_JOB_NAMES: ${{ vars.PDLC_CI_JOB_NAMES }}
         run: node src/ci-checks.mjs
