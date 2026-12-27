@@ -85,3 +85,12 @@ test('ambiguous, missing and unsafe app folders fail closed',t=>{
   const bad=fixture(t,'github.com','bad name$&')
   assert.throws(()=>bad.run('--install'),/Unsafe/)
 })
+test('underscore app folders and preserved yaml workflows are accepted',t=>{
+  const u=fixture(t,'github.com','my_app')
+  u.run('--install')
+  assert.ok(readFileSync(u.path(workflow),'utf8').includes("PDLC_APP_DIR: 'my_app/'"))
+  const k=fixture(t); rmSync(k.path('agentic-pdlc-framework'),{recursive:true})
+  mkdirSync(k.path('.github/workflows'),{recursive:true})
+  writeFileSync(k.path('.github/workflows/ai-pr-review.yaml'),'custom')
+  assert.match(k.run('--install'),/Preserved existing/)
+})

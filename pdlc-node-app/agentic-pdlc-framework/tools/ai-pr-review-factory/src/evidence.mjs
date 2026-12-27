@@ -4,7 +4,7 @@ import { posix } from 'node:path'
 // Repo-relative app folder with trailing slash, or '' when the app is the repo root.
 // The workflow always sets PDLC_APP_DIR; an unset or unsafe value fails closed.
 export function appDir(value = process.env.PDLC_APP_DIR) {
-  if (typeof value !== 'string' || !/^(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)?$/.test(value))
+  if (typeof value !== 'string' || !/^(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)?$/.test(value))
     throw Error('PDLC_APP_DIR must be empty or a single folder name ending in /')
   return value
 }
