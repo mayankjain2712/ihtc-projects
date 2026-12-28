@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { review } from "../src/factory.ts";
 import { resolvePolicy } from "../src/policy.ts";
 import { newLedger, sealLedger } from "../src/collector.ts";
-import { CHECKS, dir, files, input, noSleep, reader, scripted } from "./helpers.ts";
+import { CHECKS, ciFor, dir, files, input, noSleep, reader, scripted } from "./helpers.ts";
 
 // Regression probes for the five blockers reported on the wiring PR. Each test names the finding it settles.
 const small = resolvePolicy({ context: { initialMaxFiles: 1, initialMaxBytes: 5000 } });
@@ -77,4 +77,92 @@ test("F5: mandatory evidence that is missing stays INCOMPLETE however the budget
   const { report } = await go(() => ({}), { config: { ...(await (await import("../src/factory.ts")).defaultConfig()), maxCalls: 7 } },
     { ...input, requirements: AC + " fields", checks: CHECKS });
   assert.equal(report.gate.status, "INCOMPLETE");
+});
+
+// ---- Second review of the wiring PR: five more defects, each reproduced first ----------------------------
+import { memoryReader } from "../src/collector.ts";
+import { defaultConfig } from "../src/factory.ts";
+import { LINE } from "./helpers.ts";
+
+const cfg = await defaultConfig();
+const OK = JSON.stringify({ findings: [], gaps: [], advisories: [] });
+const BLOCKER = (msg = "real blocker") => ({ ref: 1, severity: "BLOCKER", ruleId: "X", evidence: LINE, message: msg, recommendation: "fix" });
+const BAD = { ref: 999, severity: "WARNING", ruleId: "Y", evidence: "nope", message: "bad ref", recommendation: "r" };
+/** A fake provider whose reply and cost come from a script, so retries and budgets are exercised without any paid call. */
+function fake(plan: (agent: string, n: number) => { text: string; cost?: number }) {
+  const calls: string[] = []; const count: Record<string, number> = {};
+  const provider = { id: "fixture", model: "f", compact: true, async review({ agent }: { agent: string }) {
+    calls.push(agent); count[agent] = (count[agent] ?? 0) + 1;
+    const s = plan(agent, count[agent]);
+    return { text: s.text, model: "f", usage: { inputTokens: 1, outputTokens: 1, costUsd: s.cost ?? 0.001 }, finishReason: "stop" as const };
+  } };
+  return { calls, provider: provider as never };
+}
+const run = async (f: ReturnType<typeof fake>, extra: Record<string, unknown> = {}, i = input) =>
+  review(i, { provider: f.provider, policy: small, reader: reader(), runDir: await dir(), sleep: noSleep, ...extra });
+
+test("D2: a head reader bound to another commit is never evidence for the reviewed revision", async () => {
+  const GOOD2 = `test('${AC} x', () => {\n  assert.ok(1)\n})`;
+  const diff = input.diff + "diff --git a/tests/a.test.js b/tests/a.test.js\n--- /dev/null\n+++ b/tests/a.test.js\n@@ -0,0 +1,3 @@\n+" + GOOD2.split("\n").join("\n+") + "\n";
+  const i = { ...input, diff, requirements: AC + " x", checks: CHECKS, headStatus: "fetched" as const };
+  const files2 = { "tests/a.test.js": GOOD2 };
+  const wrong = await run(fake(() => ({ text: OK })), { headReader: memoryReader(files2, "f".repeat(40)) }, i);
+  assert.equal(wrong.gate.status, "INCOMPLETE");
+  assert.match(wrong.gate.reasons.join(), /Head reader is bound to f{40}/);
+  const none = await run(fake(() => ({ text: OK })), { headReader: memoryReader(files2) }, i);
+  assert.equal(none.gate.status, "INCOMPLETE", "a reader that names no commit cannot be verified");
+  const right = await run(fake(() => ({ text: OK })), { headReader: memoryReader(files2, input.revision) }, i);
+  assert.equal(right.gate.status, "PASS", "the same files bound to the reviewed revision prove the criterion");
+});
+
+test("D3: a gap is resolved only when its evidence actually reached the asking agent's prompt", async () => {
+  const gap = "Missing route registration proof needed to verify HEAD uses the same handler.";
+  const plan = (a: string, n: number) => ({ text: a === "code" && n === 1 ? JSON.stringify({ findings: [], gaps: [gap], advisories: [] }) : OK });
+  const fits = await run(fake(plan));
+  assert.equal(fits.gate.gapDetails.filter(g => g.status === "OPEN").length, 0, "evidence fits: resolved");
+  const tiny = resolvePolicy({ context: { initialMaxFiles: 1, initialMaxBytes: 5000, perAgentBytes: 30 } });
+  const omitted = await run(fake(plan), { policy: tiny });
+  assert.equal(omitted.gate.gapDetails.filter(g => g.status === "OPEN").length, 1, "evidence omitted from the prompt: still open");
+  assert.equal(omitted.gate.status, "PASS_WITH_WARNINGS");
+});
+
+test("D4: a valid BLOCKER survives a rejected response, an empty retry and a failed agent", async () => {
+  const partly = JSON.stringify({ findings: [BLOCKER(), BAD], gaps: [], advisories: [] });
+  const empty = await run(fake((a, n) => ({ text: a === "code" && n === 1 ? partly : OK })));
+  assert.equal(empty.gate.status, "FAIL");
+  assert.equal(empty.gate.blockers, 1);
+  const allBad = await run(fake((a, n) => ({ text: a === "code" ? (n === 1 ? partly : "garbage") : OK })));
+  assert.equal(allBad.gate.status, "FAIL", "the agent never completed, but its valid blocker still fails the gate");
+  const clean = await run(fake(() => ({ text: JSON.stringify({ findings: [BAD], gaps: [], advisories: [] }) })));
+  assert.equal(clean.gate.blockers, 0, "invalid items are still rejected, only valid blockers are kept");
+});
+
+test("D5: retries count every observed charge, including the current agent's earlier attempts", async () => {
+  const f = fake(a => a === "code" ? { text: "garbage", cost: 0.3 } : { text: OK });
+  const r = await run(f, { config: { ...cfg, maxObservedCostUsd: 0.5 } });
+  assert.equal(f.calls.filter(c => c === "code").length, 2, "0.3 + 0.3 already exceeds 0.5: no third attempt");
+  assert.equal(r.gate.status, "INCOMPLETE");
+  assert.ok(r.gate.technicalGaps.some(g => /budget/i.test(g.text)));
+  const roomy = fake(a => a === "code" ? { text: "garbage", cost: 0.3 } : { text: OK });
+  await run(roomy, { config: { ...cfg, maxObservedCostUsd: 5 } });
+  assert.equal(roomy.calls.filter(c => c === "code").length, 3, "with budget left the normal retries still happen");
+});
+
+test("matrix: missing mandatory evidence is never PASS or PASS_WITH_WARNINGS under any retry, partial reply or budget end", async () => {
+  const noCi = { ...input, ci: undefined };
+  const staleCi = { ...input, ci: ciFor("other-head") };
+  const noTest = { ...input, requirements: AC + " needs a test", checks: CHECKS };
+  const replies: [string, (a: string, n: number) => { text: string; cost?: number }][] = [
+    ["clean", () => ({ text: OK })],
+    ["gap then clean", (a, n) => ({ text: a === "code" && n === 1 ? JSON.stringify({ findings: [], gaps: [ROUTE_GAP], advisories: [] }) : OK })],
+    ["partial then garbage", (a, n) => ({ text: a === "code" ? (n === 1 ? JSON.stringify({ findings: [BAD], gaps: [], advisories: [] }) : "garbage") : OK })],
+    ["expensive", () => ({ text: OK, cost: 0.2 })],
+  ];
+  const budgets = [{ ...cfg }, { ...cfg, maxCalls: 7 }, { ...cfg, maxCalls: 3 }, { ...cfg, maxObservedCostUsd: 0.3 }];
+  for (const [name, plan] of replies) for (const config of budgets) for (const [label, i] of [["no CI", noCi], ["stale CI", staleCi], ["no test", noTest]] as const) {
+    // CI evidence for another revision is refused outright, before any model call.
+    if (label === "stale CI") { await assert.rejects(run(fake(plan), { config }, i as typeof input), /Stale CI/); continue; }
+    const r = await run(fake(plan), { config }, i as typeof input);
+    assert.ok(["INCOMPLETE", "FAIL"].includes(r.gate.status), `${name} / calls ${config.maxCalls} / cost ${config.maxObservedCostUsd} / ${label}: ${r.gate.status}`);
+  }
 });

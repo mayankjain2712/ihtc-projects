@@ -85,3 +85,13 @@ test("header options are read by a lexer: functions, quoted keys, computed keys,
   assert.equal(proveCriterion(file(`it.skip('${AC1}', () => {\n  assert.ok(x)\n})\n`), AC1).verified, false);
   assert.equal(proveCriterion(file(`test('${AC1}', { skip: true,\n`), AC1).verified, false, "unterminated header");
 });
+
+test("escaped, numeric or unreadable option entries are ambiguous and never prove a criterion", () => {
+  const proven = (opts: string) => proveCriterion(file(`test('${AC1}', ${opts}, () => {\n  assert.ok(x)\n})\n`), AC1).verified;
+  assert.equal(proven("{ 'sk\\u0069p': true }"), false, "unicode-escaped key");
+  assert.equal(proven('{ "sk\\x69p": true }'), false, "hex-escaped key");
+  assert.equal(proven("{ 1: 2, skip: true }"), false, "numeric key");
+  assert.equal(proven("{ ?? }"), false, "unreadable entry");
+  assert.equal(proven("{ /* flaky */ skip: true }"), false, "a comment never hides the option");
+  assert.equal(proven("{ concurrency: 2, timeout: 100 }"), true, "plain options are fine");
+});

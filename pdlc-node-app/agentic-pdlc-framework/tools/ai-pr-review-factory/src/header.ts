@@ -60,7 +60,8 @@ function objectSkips(text: string): boolean {
   if (!entries) return true;
   return entries.some(entry => {
     const key = keyOf(entry);
-    if (!key) return /^\s*\.\.\./.test(entry) || /^\s*\[/.test(entry) || /^\s*(?:get|set|async)\s/.test(entry);
+    // Anything that is not a plain, readable property name (escapes, spreads, computed or numeric keys) is ambiguous.
+    if (!key) return true;
     if (!SKIP_KEYS.has(key.name)) return false;
     return !/^:\s*false\s*$/.test(key.rest);
   });
