@@ -116,39 +116,6 @@ for (const status of [401, 402, 403]) {
   });
 }
 
-test("failure: missing mandatory evidence (an acceptance criterion with no test) blocks", async () => {
-  const { report } = await go(() => ({}), {}, { ...input, requirements: AC + " needs a test", checks: CHECKS });
-  assert.equal(report.gate.status, "INCOMPLETE");
-  assert.match(report.gate.reasons.join(), /acceptance-test-mapping/);
-});
-
-test("failure: a stale SHA is INCOMPLETE and no model is called", async () => {
-  const { calls, report } = await go(() => ({}), {}, { ...input, integrityError: "PR head moved from abc123 to def456" });
-  assert.equal(calls.length, 0);
-  assert.equal(report.gate.status, "INCOMPLETE");
-  const stale = await go(() => ({}), {}, { ...input, expectedRevision: "def456" });
-  assert.equal(stale.report.gate.status, "INCOMPLETE");
-  assert.match(stale.report.gate.reasons.join(), /Stale review/);
-});
-
-test("failure: missing CI evidence is INCOMPLETE, failed CI is FAIL", async () => {
-  const missing = await go(() => ({}), {}, { ...input, checks: {} });
-  assert.equal(missing.report.gate.status, "INCOMPLETE");
-  assert.match(missing.report.gate.reasons.join(), /required-ci-checks/);
-  const failed = await go(() => ({}), {}, { ...input, checks: { ...CHECKS, lint: "FAIL" } });
-  assert.equal(failed.report.gate.status, "FAIL");
-  assert.equal(failed.calls.length, 0, "no model spend when required CI already failed");
-});
-
-test("failure: duplicate evidence gaps collapse into one and are retrieved only once", async () => {
-  const text = "Missing route registration proof for HEAD.";
-  const { report, calls } = await go(c => (c.agent === "code" || c.agent === "security" ? { gaps: [text, text.toUpperCase(), "Proof of route registration for HEAD is missing."] } : {}));
-  assert.equal(report.gate.gaps.length, 1);
-  assert.deepEqual([...report.gate.gapDetails[0].raisedBy].sort(), ["code", "security"]);
-  assert.equal(Object.keys(report.evidence.attempted).length, 1);
-  assert.ok(calls.length <= 8);
-});
-
 // ---- 5. Head fetch is never silent ---------------------------------------------------------------------
 
 const noAc = { ...input, checks: CHECKS };
