@@ -125,7 +125,12 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
   const config:Config={...baseConfig,requiredChecks:policy.gate.requiredChecks};
   const sleep=options.sleep ?? realSleep;
   // Head files are untrusted, read-only data: scanned as text for test proof and context, never executed.
-  input={...input,headTests:options.headReader ? readHeadTests(input,policy,options.headReader) : undefined};
+  // A head reader must be bound to exactly the reviewed revision; any other commit is not evidence for it.
+  if (options.headReader && options.headReader.rev!==input.revision) {
+    input={...input,integrityError:input.integrityError ?? "Head reader is bound to "+(options.headReader.rev ?? "no commit")+", not to reviewed revision "+input.revision};
+  } else {
+    input={...input,headTests:options.headReader ? readHeadTests(input,policy,options.headReader) : undefined};
+  }
   if (input.integrityError) return integrityReport(input,config,policy,options);
   validate(input,config);
   const provider=options.provider;
@@ -175,10 +180,11 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
     if (state.interrupted) extraGaps.push(state.interrupted);
     let rejected:Correction[]=[];
     const total=()=>state.results.reduce((s,r)=>s+(r.usage?.costUsd??0),0);
-    const stop=()=>{
+    // `pending` is spend already observed but not yet in a stored result, such as the current agent's earlier attempts.
+    const stop=(pending=0)=>{
       if (state.fatal) return "Provider refused every request: "+state.fatal;
       if (state.results.some(r=>!r.usage)) return "Unknown usage: stopping further requests";
-      if (total()>=config.maxObservedCostUsd) return "Observed budget threshold reached (a single request can overshoot)";
+      if (total()+(state.retry?.usage?.costUsd ?? 0)+pending>=config.maxObservedCostUsd) return "Observed budget threshold reached (a single request can overshoot)";
       if (state.calls>=config.maxCalls) return "Request limit reached";
       return "";
     };
@@ -192,12 +198,14 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
       const result:AgentResult={agent,model:provider.model,status:"FAILED",findings:[],durationMs:0,usage:null,gaps:[],attempts:[],round};
       const attempts=result.attempts!;
       let corrections:Correction[]=[];
+      // A valid BLOCKER is never discarded because a later or the same response was rejected or came back empty.
+      const blockers=new Map<string,Finding>();
       const begin=Date.now();
       for (let n=0; n<=policy.reliability.retries; n++) {
         if (n>0) {
           // Every not-yet-run mandatory agent keeps one reserved call; retries only use what is left.
           const pending=round===0 ? config.agents.filter(a=>a!==agent && !state.results.some(r=>r.agent===a)).length : 0;
-          const reason=stop() || (state.calls+pending>=config.maxCalls ? "Request limit reached (calls reserved for remaining reviews)" : "");
+          const reason=stop(sumUsage(attempts)?.costUsd ?? 0) || (state.calls+pending>=config.maxCalls ? "Request limit reached (calls reserved for remaining reviews)" : "");
           if (reason) { result.error=(result.error??"")+" | retry stopped: "+reason; break; }
           const wait=backoffMs(n-1,policy.reliability);
           attempts[n-1].backoffMs=wait;
@@ -215,6 +223,7 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
           if (!response.text.trim()) throw Object.assign(Error("Empty model response"),{retryable:!!response.usage});
           const parsed=(()=>{ try { return inspectFindings(response.text,agent,diff,provider.compact); } catch(e) { throw Object.assign(e as Error,{retryable:!!response.usage}); } })();
           result.findings=parsed.findings; result.gaps=parsed.gaps; result.advisories=parsed.advisories;
+          for (const f of parsed.findings) if (f.severity==="BLOCKER") blockers.set(JSON.stringify([f.file,f.line,f.ruleId]),f);
           if (!parsed.problems.length) { attempt.status="OK"; delete result.error; }
           else {
             result.error=parsed.problems.join(". ");
@@ -236,6 +245,7 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
         if (attempt.status==="OK") { result.status="COMPLETE"; break; }
         if (attempt.status==="FAILED") break;
       }
+      for (const [k,f] of blockers) if (!result.findings.some(x=>JSON.stringify([x.file,x.line,x.ruleId])===k && x.severity==="BLOCKER")) result.findings.push(f);
       result.usage=sumUsage(attempts);
       result.durationMs=Date.now()-begin;
       if (round===0 && agent==="testing") rejected=corrections;
@@ -326,7 +336,8 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
             const kept=new Map(prior.findings.concat(rerun.findings).map(f=>[JSON.stringify([f.file,f.line,f.ruleId,f.severity]),f]));
             rerun.findings=[...kept.values()];
             // A re-run answers only the gaps it was shown evidence for. Every other earlier gap stays reported.
-            const asked=mine.map(f=>f.gap);
+            // A gap counts as answered only if some source retrieved for it actually reached this agent's prompt.
+            const asked=mine.filter(f=>f.paths.some(p=>composed.used.includes(p))).map(f=>f.gap);
             const carried=prior.gaps.filter(g=>!asked.some(a=>gapKey(stripAgent(g))===a.key||similar(tokens(stripAgent(g)),tokens(a.text))));
             rerun.gaps=[...new Set([...rerun.gaps,...carried])];
             rerun.attempts=[...(prior.attempts??[]),...rerun.attempts!];
