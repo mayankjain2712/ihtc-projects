@@ -185,3 +185,13 @@ test("regression PR #8: the same gaps block when an acceptance criterion has no 
   assert.equal(gate.status, "INCOMPLETE");
   assert.ok(gate.unresolvedMandatory.some(g => g.rule === "ac:IHTC-6-AC-6"));
 });
+
+test("an unchanged head test that already names the criterion is not proof: the id must be on an added test line", () => {
+  const good = "test('IHTC-9-AC-1: covered', () => {\n  assert.ok(true)\n})\n";
+  const headTests = [{ file: "tests/a.test.js", text: good }];
+  const input = { ...base, requirements: "IHTC-9-AC-1 first", headTests };
+  const old = run(input, all());
+  assert.equal(old.status, "INCOMPLETE");
+  assert.match(old.mandatory.find(m => m.verifier === "acceptance-tests")!.detail, /no added test line names IHTC-9-AC-1/);
+  assert.equal(run({ ...input, diff: testDiff(["IHTC-9-AC-1"]) }, all()).status, "PASS");
+});

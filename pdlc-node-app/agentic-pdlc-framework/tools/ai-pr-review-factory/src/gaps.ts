@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { addedLines } from "./diff.ts";
-import { proveCriterion } from "./proof.ts";
+import { names, proveCriterion } from "./proof.ts";
 import type { Gap, GapClass, ReviewInput, AgentResult } from "./types.ts";
 import type { Policy } from "./policy.ts";
 import { matcher } from "./policy.ts";
@@ -113,8 +113,12 @@ function verifyCriteria(input: ReviewInput, policy: Policy, _extraTestText: stri
   const executed = input.checks?.tests === "PASS" && (!input.ci || input.ci.revision === input.revision) &&
     !(input.expectedRevision && input.expectedRevision !== input.revision);
   const files = testSources(input, policy);
+  const test = new RegExp(rule.testPathPattern);
+  const added = addedLines(input.diff).filter(l => test.test(l.file)).map(l => l.text).join("\n");
   const criteria = ids.map(id => {
     if (!rule.requireTestEvidence) return { id, verified: true };
+    // Policy: the id must appear on an added test line. Head files then decide whether that test is enabled and asserts.
+    if (!names(added, id)) return { id, verified: false, reason: "no added test line names " + id };
     const proof = proveCriterion(files, id);
     if (!proof.verified) return { id, verified: false, reason: proof.reason };
     return executed ? { id, verified: true, reason: proof.reason + "; tests passed for this head" }

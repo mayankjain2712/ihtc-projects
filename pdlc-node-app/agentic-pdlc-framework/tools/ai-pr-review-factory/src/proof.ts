@@ -11,7 +11,7 @@ const ASSERTION = /\b(?:assert(?:\.\w+)?|expect|should)\s*[.(]|\bt\.(?:assert|eq
 const blank = (m: string) => m.replace(/[^\n]/g, " ");
 const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, blank).replace(/(^|[^:"'`\\])(\/\/.*)$/gm, (_, pre, c) => pre + blank(c));
 /** The id as a whole token, so AC-10 never proves AC-1. */
-const names = (text: string, id: string) => new RegExp("(?<![\\w-])" + id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?!\\w)").test(text);
+export const names = (text: string, id: string) => new RegExp("(?<![\\w-])" + id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?!\\w)").test(text);
 
 type Block = { start: number; end: number; header: string };
 const indent = (l: string) => l.length - l.trimStart().length;
