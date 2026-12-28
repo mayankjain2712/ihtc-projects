@@ -3,6 +3,6 @@
   "routeContext": true,
   "maxInputBytes": 120000,
   "maxCalls": 6,
-  "maxObservedCostUsd": 0.50,
+  "maxObservedCostUsd": 1.00,
   "requiredChecks": ["tests", "lint", "sast"]
 }
