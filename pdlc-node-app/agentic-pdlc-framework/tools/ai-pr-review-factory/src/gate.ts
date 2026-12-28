@@ -28,7 +28,7 @@ export function evaluate(args: {
   const resolved = [...classified.filter(g => g.status === "RESOLVED"), ...history];
   const findings = uniqueFindings(results);
   const blockers = findings.filter(f => f.severity === "BLOCKER");
-  const critical = findings.filter(f => (f.severity === "BLOCKER" && policy.gate.criticalSecurity.agents.includes(f.agent)) ||
+  const critical = results.flatMap(r => r.findings).filter(f => (f.severity === "BLOCKER" && policy.gate.criticalSecurity.agents.includes(f.agent)) ||
     policy.gate.criticalSecurity.ruleIds.includes(f.ruleId));
   const failedChecks = policy.gate.requiredChecks.filter(c => input.checks?.[c] === "FAIL");
   const fail: string[] = [];

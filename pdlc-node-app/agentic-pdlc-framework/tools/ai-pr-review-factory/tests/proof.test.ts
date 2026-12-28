@@ -19,3 +19,20 @@ test("tests inside block or line comments are not proof", () => {
   assert.equal(proveCriterion(file(`test('other', () => {\n  // ${AC1}\n  assert.ok(1)\n})\n`), AC1).verified, false);
   assert.equal(proveCriterion(file("/* note */\n" + good(AC1)), AC1).verified, true);
 });
+
+test("the id and the assertion must be in the same enabled test block, on an added line", () => {
+  const text = `test('${AC1} placeholder', () => {\n  run()\n})\n\ntest('older', () => {\n  // ${AC1}\n  assert.ok(true) // ${AC1}\n})\n`;
+  assert.equal(proveCriterion(file(text), AC1).verified, false, "id only in an assertion-free test or comment");
+  const both = `test('${AC1} works', () => {\n  assert.ok(true)\n})\n`;
+  assert.equal(proveCriterion(file(both), AC1, [`test('${AC1} works', () => {`]).verified, true);
+  assert.equal(proveCriterion(file(both), AC1, ["  something unrelated"]).verified, false, "the id line was not added by this PR");
+  const split = `test('${AC1} works', () => {\n  run()\n})\n\ntest('other', () => {\n  assert.ok(true)\n})\n`;
+  assert.equal(proveCriterion(file(split), AC1, [`test('${AC1} works', () => {`]).verified, false, "a different test asserts");
+});
+
+test("assertion-shaped strings, runtime skips and continuation-line skip options do not count", () => {
+  assert.equal(proveCriterion(file(`test('${AC1} should (work)', () => {\n  run('assert.ok(1)')\n})\n`), AC1).verified, false);
+  assert.equal(proveCriterion(file(`test('${AC1}', (t) => {\n  t.skip()\n  assert.ok(true)\n})\n`), AC1).verified, false);
+  assert.equal(proveCriterion(file(`test('${AC1}', {\n  skip: true\n}, () => {\n  assert.ok(true)\n})\n`), AC1).verified, false);
+  assert.equal(proveCriterion(file(`test('${AC1}', { skip: false }, () => {\n  assert.ok(true)\n})\n`), AC1).verified, true);
+});
