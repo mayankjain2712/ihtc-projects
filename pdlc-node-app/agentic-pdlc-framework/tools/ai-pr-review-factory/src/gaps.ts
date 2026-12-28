@@ -107,7 +107,8 @@ function verifyRevision(input: ReviewInput, policy: Policy) {
 /** Test files as proof sources: the exact head files when read from the head SHA, else the PR's added lines. */
 function testSources(input: ReviewInput, policy: Policy) {
   const test = new RegExp(policy.acceptanceCriteria.testPathPattern);
-  if (input.headTests?.length) return input.headTests.filter(f => test.test(f.file));
+  // Once head files were fetched they are the only source: an unreadable file must not fall back to diff fragments.
+  if (input.headStatus === "fetched" || input.headTests) return (input.headTests ?? []).filter(f => test.test(f.file));
   const byFile = new Map<string, string[]>();
   for (const l of addedLines(input.diff).filter(l => test.test(l.file))) byFile.set(l.file, [...(byFile.get(l.file) ?? []), l.text]);
   return [...byFile].map(([file, rows]) => ({ file, text: rows.join("\n") }));
@@ -132,11 +133,12 @@ function verifyCriteria(input: ReviewInput, policy: Policy, _extraTestText: stri
     !(input.expectedRevision && input.expectedRevision !== input.revision);
   const files = testSources(input, policy);
   const test = new RegExp(rule.testPathPattern);
-  const added = addedLines(input.diff).filter(l => test.test(l.file)).map(l => ({ file: l.file, text: l.text }));
+  const added = addedLines(input.diff).filter(l => test.test(l.file)).map(l => ({ file: l.file, text: l.text, line: l.line }));
+  const byLine = !!(input.headStatus === "fetched" || input.headTests);
   const criteria = ids.map(id => {
     if (!rule.requireTestEvidence) return { id, verified: true };
     // Policy: the id must be on an added test line, inside the same enabled test block that asserts.
-    const proof = proveCriterion(files, id, added);
+    const proof = proveCriterion(files, id, added, byLine);
     if (!proof.verified) return { id, verified: false, reason: proof.reason };
     return executed ? { id, verified: true, reason: proof.reason + "; tests passed for this head" }
       : { id, verified: false, reason: "test passing for this head SHA is not confirmed" };
