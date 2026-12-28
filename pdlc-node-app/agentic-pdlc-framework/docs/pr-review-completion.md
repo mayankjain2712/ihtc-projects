@@ -252,3 +252,12 @@ Merge #10 and #11 after human review, tell me, then I open PR 2, PR 3 and PR 4 i
 | Cost management | Implemented | 14 calls, cost threshold, evidence cap |
 | Reusability | Implemented | policy file, `--policy`, provider interface |
 | Evaluation and testing | Local complete, live pending | sections 7 and 9 |
+
+## Open edge cases in the acceptance scan (found by the review of PR 3)
+
+Both let a deliberately written disabled test header count as proof. Both are in `proof.ts` `head()`/`SKIPPED`, a text heuristic.
+
+- A function expression in an earlier option (`{ onX: () => 1, skip: true }`) ends the header scan before `skip`.
+- A quoted key (`'skip': true`) is not recognized as a skip option.
+
+Planned fix: scan the header with a small tokenizer instead of regexes. Not fixed yet; execution proof stays per CI suite, not per test.
