@@ -6,10 +6,10 @@ import { loadPolicy } from "./policy.ts";
 import { gitReader, type Ledger } from "./collector.ts";
 try {
   const {values}=parseArgs({options:{input:{type:"string"},config:{type:"string"},policy:{type:"string"},mock:{type:"boolean"},live:{type:"boolean"},
-    out:{type:"string"},resume:{type:"boolean"},repo:{type:"string"},base:{type:"string"},"expected-revision":{type:"string"},
+    out:{type:"string"},resume:{type:"boolean"},repo:{type:"string"},base:{type:"string"},"expected-revision":{type:"string"},head:{type:"string"},
     "evidence-cache":{type:"string"},help:{type:"boolean"}}});
   if(values.help){
-    console.log("npm run review -- --input <json> (--mock | --live) [--config <json>] [--policy <yaml>] [--repo <dir> --base <sha>] [--expected-revision <sha>] [--evidence-cache <json>] [--out <dir>] [--resume]");
+    console.log("npm run review -- --input <json> (--mock | --live) [--config <json>] [--policy <yaml>] [--repo <dir> --base <sha>] [--head <sha>] [--expected-revision <sha>] [--evidence-cache <json>] [--out <dir>] [--resume]");
   }else{
     if(!values.input || !!values.mock===!!values.live) throw Error("Provide --input and exactly one of --mock or --live");
     if(values.resume&&!values.out) throw Error("--resume requires --out");
@@ -20,11 +20,16 @@ try {
     const config=values.config?JSON.parse(await readFile(values.config,"utf8")):undefined;
     const policy=await loadPolicy(values.policy);
     const reader=values.repo&&values.base?gitReader(values.repo,values.base):undefined;
+    // The head commit is read as untrusted data only when it is the exact revision under review.
+    if (values.head && !values.repo) throw Error("--head requires --repo and --base");
+    const headOk=!!values.head && values.head===input.revision;
+    if (values.head && !headOk) input.integrityError??="Head commit "+values.head+" does not match reviewed revision "+input.revision;
+    const headReader=headOk&&values.repo?gitReader(values.repo,values.head!):undefined;
     let evidenceCache:Ledger|undefined;
     if (values["evidence-cache"]) {
       try { evidenceCache=JSON.parse(await readFile(values["evidence-cache"],"utf8")); } catch(e) { if ((e as NodeJS.ErrnoException).code!=="ENOENT") throw e; }
     }
-    const report=await review(input,{provider:values.live?new OpenRouterProvider():new MockProvider(),config,policy,reader,evidenceCache,runDir:values.out,resume:values.resume});
+    const report=await review(input,{provider:values.live?new OpenRouterProvider():new MockProvider(),config,policy,reader,headReader,evidenceCache,runDir:values.out,resume:values.resume});
     if (values["evidence-cache"]) {
       const state=JSON.parse(await readFile(report.runDir+"/checkpoint.json","utf8"));
       if (state.ledger) await writeFile(values["evidence-cache"],JSON.stringify(state.ledger),{mode:0o600});

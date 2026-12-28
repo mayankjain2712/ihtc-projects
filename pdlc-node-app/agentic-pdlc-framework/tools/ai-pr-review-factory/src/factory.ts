@@ -4,11 +4,11 @@ import { resolve, join } from "node:path";
 import type { Agent, AgentResult, Attempt, Config, Finding, Provider, ReviewInput, Usage } from "./types.ts";
 import { buildPackets } from "./context.ts";
 import { validate, parseFindings, inspectFindings, type Correction } from "./validation.ts";
-import { DEFAULT_POLICY, loadPolicy, type Policy } from "./policy.ts";
+import { DEFAULT_POLICY, approvalProfile, loadPolicy, type Policy } from "./policy.ts";
 import { evaluate, exitCode, type GateFlags } from "./gate.ts";
 import { dedupeGaps, rawGaps, classifyAll, verifyMandatory } from "./gaps.ts";
-import { CONTEXT_HEADER, collectContext, itemsFor, kindsForGap, newLedger, renderItem, retrieveForGap, type ContextItem, type Ledger, type RepoReader } from "./collector.ts";
-import { backoffMs, isUnbilled, realSleep, type Sleep } from "./reliability.ts";
+import { CONTEXT_HEADER, collectContext, readHeadTests, itemsFor, kindsForGap, newLedger, renderItem, retrieveForGap, type ContextItem, type Ledger, type RepoReader } from "./collector.ts";
+import { ProviderRejected, backoffMs, isUnbilled, realSleep, type Sleep } from "./reliability.ts";
 export { exitCode };
 
 const hash = (s:string) => createHash("sha256").update(s).digest("hex");
@@ -35,7 +35,7 @@ function reasoningUsage(results:Pick<AgentResult,"usage">[], outputTokens:number
 }
 
 type Retry = Pick<AgentResult,"usage"|"durationMs"|"model"|"error">;
-type State = { fingerprint:string; results:AgentResult[]; calls:number; inFlight:Agent|null; retry?:Retry; ledger:Ledger; evidenceDone?:boolean; interrupted?:string };
+type State = { fingerprint:string; results:AgentResult[]; calls:number; inFlight:Agent|null; retry?:Retry; ledger:Ledger; evidenceDone?:boolean; interrupted?:string; fatal?:string };
 
 function matchCorrections(expected:Correction[], findings:Finding[]) {
   if (expected.length !== findings.length || expected.some((item,i) =>
@@ -116,7 +116,7 @@ function compose(base:string, items:ContextItem[], extra:string, cap:number, per
  * A checkpoint is written before and after every request.
  */
 export type ReviewOptions = { provider:Provider; config?:Config; policy?:Policy; reader?:RepoReader; runDir?:string; resume?:boolean;
-  sleep?:Sleep; evidenceCache?:Ledger };
+  sleep?:Sleep; evidenceCache?:Ledger; headReader?:RepoReader };
 export async function review(input:ReviewInput, options:ReviewOptions) {
   const baseConfig=options.config ?? await defaultConfig();
   const loaded=options.policy ?? await loadPolicy();
@@ -124,6 +124,8 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
     ? {...loaded,gate:{...loaded.gate,requiredChecks:options.config.requiredChecks}} : loaded;
   const config:Config={...baseConfig,requiredChecks:policy.gate.requiredChecks};
   const sleep=options.sleep ?? realSleep;
+  // Head files are untrusted, read-only data: scanned as text for test proof and context, never executed.
+  if (options.headReader) input={...input,headTests:readHeadTests(input,policy,options.headReader)};
   if (input.integrityError) return integrityReport(input,config,policy,options);
   validate(input,config);
   const provider=options.provider;
@@ -135,7 +137,7 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
   const {packets,bytes,fullBytes,plannedBytes,baselineBytes}=buildPackets(input,config,!!provider.compact);
   const ledger=newLedger(input.revision);
   if (options.evidenceCache?.revision===input.revision) ledger.items.push(...options.evidenceCache.items.filter(i=>i.round===0));
-  const initial=options.reader ? collectContext(input,policy,options.reader,ledger).filter(i=>i.round===0) : [];
+  const initial=options.reader ? collectContext(input,policy,options.reader,ledger,options.headReader).filter(i=>i.round===0) : [];
   const routed=(agent:Agent)=>itemsFor(initial,agent,policy);
   const context=[...packets].map(([agent,p])=>[agent,p.context,initial.map(i=>i.sha256)]);
   const fingerprint=hash(JSON.stringify({input,context,config,policy,prompts,retryInstruction,provider:provider.id,model:provider.model,
@@ -173,6 +175,7 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
     let rejected:Correction[]=[];
     const total=()=>state.results.reduce((s,r)=>s+(r.usage?.costUsd??0),0);
     const stop=()=>{
+      if (state.fatal) return "Provider refused every request: "+state.fatal;
       if (state.results.some(r=>!r.usage)) return "Unknown usage: stopping further requests";
       if (total()>=config.maxObservedCostUsd) return "Observed budget threshold reached (a single request can overshoot)";
       if (state.calls>=config.maxCalls) return "Request limit reached";
@@ -218,8 +221,9 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
           }
         } catch(e) {
           result.error=e instanceof Error?e.message:"Agent failed";
-          retryable=!!(e as {retryable?:boolean}).retryable || isUnbilled(e);
+          retryable=!!(e as {retryable?:boolean}).retryable;
           if (isUnbilled(e)) attempt.billing="none";
+          if (e instanceof ProviderRejected && e.fatal) state.fatal=result.error;
         }
         attempt.durationMs=Date.now()-start;
         if (attempt.status!=="OK") attempt.error=result.error;
@@ -271,9 +275,14 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
       for (let round=state.ledger.rounds.length+1; round<=policy.evidence.maxIterations && !state.evidenceDone; round++) {
         const log={round,agents:[] as Agent[],newSources:[] as string[],resolvedGaps:[] as string[],costUsd:0,stop:undefined as string|undefined};
         const reason=stop();
-        if (reason) { log.stop=reason; state.ledger.rounds.push(log); break; }
-        if (state.ledger.costUsd>=policy.evidence.maxCostUsd) { log.stop="Evidence cost budget reached"; state.ledger.rounds.push(log); break; }
         const gate=current();
+        const open=gate.gapDetails.some(g=>g.status==="OPEN" && g.class!=="TECHNICAL");
+        const halted=reason||(state.ledger.costUsd>=policy.evidence.maxCostUsd ? "Evidence cost budget reached" : "");
+        if (halted) {
+          log.stop=halted; state.ledger.rounds.push(log);
+          if (open) extraGaps.push("Evidence round "+round+" not run: "+halted+" (request limit and budget stops leave open gaps unresolved)");
+          break;
+        }
         const room={bytes:policy.context.maxBytes-state.ledger.items.reduce((n,i)=>n+i.bytes,0),files:policy.context.maxFiles-state.ledger.items.filter(i=>i.path.indexOf("#")<0).length};
         if (!gate.gapDetails.some(g=>g.status==="OPEN" && g.class!=="TECHNICAL")) break;
         const found=new Map<string,{gap:typeof gate.gapDetails[number];paths:string[]}>();
@@ -297,7 +306,7 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
         state.ledger.resolved=state.ledger.resolved.filter(r=>r.resolvedBy?.length);
         const before=total();
         for (const agent of log.agents) {
-          if (stop()) { log.stop=stop(); break; }
+          if (stop()) { log.stop=stop(); extraGaps.push("Evidence re-run skipped for "+agent+": "+log.stop+" (request limit reached)"); break; }
           const index=state.results.findIndex(r=>r.agent===agent);
           const prior=state.results[index];
           const mine=[...found.values()].filter(f=>f.gap.raisedBy.includes(agent)&&lacks(agent,f));
@@ -358,7 +367,7 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
       attempted:state.ledger.attempted,contextBytes:state.ledger.items.reduce((n,i)=>n+i.bytes,0),
       approxContextTokens:Math.ceil(state.ledger.items.reduce((n,i)=>n+i.bytes,0)/4),budget:{maxBytes:policy.context.maxBytes,maxFiles:policy.context.maxFiles,maxCostUsd:policy.evidence.maxCostUsd}};
     const report={id:input.id,revision:input.revision,runDir:dir,provider:provider.id,ci:input.ci,gate,agents:state.results,testingCorrection:state.retry,evidence,
-      humanApproval:{required:true,minimumApprovals:policy.humanApproval.minimumApprovals,aiMayApprove:false,aiMayMerge:false},telemetry:{
+      humanApproval:{required:approvalProfile(policy).minimumApprovals>0,profile:approvalProfile(policy).name,minimumApprovals:approvalProfile(policy).minimumApprovals,manualMergeOnly:true,aiMayApprove:false,aiMayMerge:false},telemetry:{
       contextBytes:bytes,fullContextBytesPerAgent:fullBytes,plannedBytes,baselineBytes,
       ...reasoningUsage(attempts,outputTokens),
       calls:state.calls,retries,evidenceRounds:state.ledger.rounds.length,inputTokens:attempts.reduce((s,r)=>s+(r.usage?.inputTokens??0),0),
@@ -409,7 +418,7 @@ async function integrityReport(input:ReviewInput, config:Config, policy:Policy, 
   const gate=evaluate({input,policy,config,results:[],engineGaps:[],flags:{mock:options.provider.id==="mock"}});
   const report={id:input.id,revision:input.revision,runDir:dir,provider:options.provider.id,gate,agents:[] as AgentResult[],
     evidence:{revision:input.revision,sources:[],rounds:[],attempted:{},contextBytes:0,approxContextTokens:0,budget:{}},
-    humanApproval:{required:true,minimumApprovals:policy.humanApproval.minimumApprovals,aiMayApprove:false,aiMayMerge:false},
+    humanApproval:{required:approvalProfile(policy).minimumApprovals>0,profile:approvalProfile(policy).name,minimumApprovals:approvalProfile(policy).minimumApprovals,manualMergeOnly:true,aiMayApprove:false,aiMayMerge:false},
     telemetry:{calls:0,retries:0,evidenceRounds:0,inputTokens:0,outputTokens:0,knownCostUsd:0,usageComplete:true,budgetThresholdUsd:config.maxObservedCostUsd},
     notes:["Review not run: "+input.integrityError+". No model was called."]};
   await atomic(join(dir,"report.json"),report);

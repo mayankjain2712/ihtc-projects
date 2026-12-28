@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { parseYaml } from "./yaml-lite.ts";
 import type { Agent } from "./types.ts";
 
+/** One named human-approval posture. PRODUCTION is the default; DEMO relaxes only the approval count. */
+export type ApprovalProfile = { minimumApprovals: number; requireCodeOwners: boolean; dismissStaleReviews: boolean; requireLastPushApproval: boolean };
 export type Verifier = "ci-checks" | "coverage" | "revision" | "acceptance-tests";
 export type MandatoryItem = { id: string; verifier: Verifier; description: string; match: string };
 export type Policy = {
@@ -15,8 +17,8 @@ export type Policy = {
     configGlobs: string[]; standardsFiles: string[]; testDirs: string[]; sourceExtensions: string[]; routing: Record<string, Agent[]> };
   evidence: { maxIterations: number; maxCostUsd: number; hints: { pattern: string; kinds: string[] }[] };
   reliability: { retries: number; backoffMs: number; backoffFactor: number; maxBackoffMs: number };
-  humanApproval: { minimumApprovals: number; requiredStatusChecks: string[]; integrationId: number; requireCodeOwners: boolean;
-    aiMayApprove: false; aiMayMerge: false };
+  humanApproval: { profile: string; profiles: Record<string, ApprovalProfile>; requiredStatusChecks: string[]; integrationId: number;
+    manualMergeOnly: true; aiMayApprove: false; aiMayMerge: false };
 };
 
 const AGENTS: Agent[] = ["code", "security", "architecture", "testing", "requirements", "performance"];
@@ -37,7 +39,7 @@ export const DEFAULT_POLICY: Policy = {
       match: "acceptance criteri(on|a) .*(not|no|missing).*test" }
   ],
   gapClasses: {
-    technical: ["missing or failed review", "usage telemetry", "output (budget|cap)", "budget threshold", "request limit", "stopping further requests", "correction failed", "interrupted", "re-run failed"],
+    technical: ["missing or failed review", "usage telemetry", "output (budget|cap)", "budget threshold", "request limit", "stopping further requests", "correction failed", "interrupted", "re-run failed", "refused every request"],
     informational: ["architecture context", "intended responsibilit", "allowed dependenc", "documented constraint", "caller inventory", "repository (variable|permission|setting)", "standalone", "ownership", "eligible to own"]
   },
   context: { maxBytes: 60000, initialMaxBytes: 30000, perAgentBytes: 40000, maxFiles: 24, initialMaxFiles: 12, maxBytesPerFile: 6000,
@@ -48,7 +50,8 @@ export const DEFAULT_POLICY: Policy = {
     routing: {
       "base-version": AGENTS, "route-registration": ["code", "security", "architecture", "testing"],
       "app-config": ["code", "security", "architecture", "testing"], "imported-dependency": ["code", "security", "architecture", "performance"],
-      "related-test": ["testing", "requirements"], standards: ["code", "architecture", "requirements"]
+      "related-test": ["testing", "requirements"], standards: ["code", "architecture", "requirements"],
+      "head-version": ["code", "security", "architecture", "testing", "performance"]
     } },
   evidence: { maxIterations: 2, maxCostUsd: 0.2, hints: [
     { pattern: "query.?parser|query parameter|express", kinds: ["app-config", "route-registration"] },
@@ -59,8 +62,12 @@ export const DEFAULT_POLICY: Policy = {
     { pattern: "workflow|ci job", kinds: ["app-config"] }
   ] },
   reliability: { retries: 2, backoffMs: 1000, backoffFactor: 2, maxBackoffMs: 8000 },
-  humanApproval: { minimumApprovals: 1, requiredStatusChecks: ["PDLC live AI review"], integrationId: 15368,
-    requireCodeOwners: true, aiMayApprove: false, aiMayMerge: false }
+  humanApproval: { profile: "PRODUCTION", requiredStatusChecks: ["PDLC live AI review"], integrationId: 15368,
+    manualMergeOnly: true, aiMayApprove: false, aiMayMerge: false,
+    profiles: {
+      PRODUCTION: { minimumApprovals: 1, requireCodeOwners: true, dismissStaleReviews: true, requireLastPushApproval: true },
+      DEMO: { minimumApprovals: 0, requireCodeOwners: false, dismissStaleReviews: true, requireLastPushApproval: false }
+    } }
 };
 
 type Plain = Record<string, unknown>;
@@ -101,8 +108,14 @@ export function validatePolicy(p: Policy): Policy {
   if (!int(p.reliability.retries) || p.reliability.retries > 2) bad("reliability.retries (0 to 2)");
   if (!int(p.reliability.backoffMs) || !(p.reliability.backoffFactor >= 1) || !int(p.reliability.maxBackoffMs)) bad("reliability backoff");
   const h = p.humanApproval;
-  if (!int(h.minimumApprovals, 1) || !strs(h.requiredStatusChecks) || !h.requiredStatusChecks.length || !int(h.integrationId, 1)) bad("humanApproval");
-  if (h.aiMayApprove !== false || h.aiMayMerge !== false) bad("humanApproval: AI approval and merge cannot be enabled");
+  if (!strs(h.requiredStatusChecks) || !h.requiredStatusChecks.length || !int(h.integrationId, 1)) bad("humanApproval (the quality gate check is mandatory)");
+  if (h.aiMayApprove !== false || h.aiMayMerge !== false || h.manualMergeOnly !== true) bad("humanApproval: AI approval and merge cannot be enabled; merge is manual only");
+  for (const [name, a] of Object.entries(h.profiles ?? {})) {
+    if (!int(a.minimumApprovals) || a.minimumApprovals > 6 || a.dismissStaleReviews !== true) bad("humanApproval.profiles." + name);
+  }
+  const prod = h.profiles?.PRODUCTION;
+  if (!prod || prod.minimumApprovals < 1 || !prod.requireCodeOwners || !prod.requireLastPushApproval) bad("humanApproval.profiles.PRODUCTION (needs 1+ independent approval, code owners, last-push approval)");
+  if (!h.profiles[h.profile]) bad("humanApproval.profile (unknown profile " + h.profile + ")");
   return p;
 }
 
@@ -119,6 +132,14 @@ export async function loadPolicy(path?: string): Promise<Policy> {
     throw error;
   }
   return resolvePolicy(parseYaml(text));
+}
+
+/** Effective approval settings. An explicit name overrides the policy's profile; PRODUCTION is the default. */
+export function approvalProfile(policy: Policy, name?: string): ApprovalProfile & { name: string } {
+  const chosen = name ?? policy.humanApproval.profile;
+  const found = policy.humanApproval.profiles[chosen];
+  if (!found) throw Error("Unknown approval profile: " + chosen);
+  return { name: chosen, ...found };
 }
 
 export const matcher = (patterns: string[]) => patterns.map(p => new RegExp(p, "i"));

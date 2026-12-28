@@ -166,9 +166,9 @@ New components (all in `src/`, no npm dependencies):
 
 Evidence resolution loop: after the first review, each open gap triggers targeted retrieval. Only the agents that asked are re-run, at most 2 extra rounds, stopping early when no new evidence exists. Findings from earlier passes are kept, and a failed re-run never replaces a completed review. The ledger (path, sha256, round, who has seen it) is stored in the checkpoint and reused for the same revision via `--evidence-cache`.
 
-Reliability: empty, truncated or invalid responses and HTTP rejections are retried twice with 1s/2s backoff. Timeouts and unknown billing are not retried (fail closed). One call per not-yet-run agent stays reserved, so retries cannot starve later reviews. `maxCalls` is 14.
+Reliability: empty, truncated or invalid responses and HTTP rejections are retried twice with 1s/2s backoff. Timeouts and unknown billing are not retried (fail closed). One call per not-yet-run agent stays reserved, so retries cannot starve later reviews. `maxCalls` is 14. See docs/quality-gate.md for the call budget, acceptance criterion proof and approval profiles.
 
-CLI additions: `--policy <yaml>`, `--repo <dir> --base <sha>` (read-only context), `--expected-revision <sha>`, `--evidence-cache <json>`. A review report includes `evidence` (sources, rounds), `humanApproval`, per-agent `attempts`, and token and cost totals.
+CLI additions: `--policy <yaml>`, `--repo <dir> --base <sha>` (read-only base context), `--head <sha>` (untrusted head files as read-only data), `--expected-revision <sha>`, `--evidence-cache <json>`. A review report includes `evidence` (sources, rounds), `humanApproval`, per-agent `attempts`, and token and cost totals.
 
 Exact evidence validation verifies a line exists, not that the model's interpretation is correct. Existing CI results are received from the caller and are not independently authenticated here. In production, connect only a trusted CI integration tied to the exact commit and enforce the gate externally.
 

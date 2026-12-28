@@ -22,7 +22,7 @@ export const files = {
 export const reader = (): RepoReader => memoryReader(files);
 
 type Call = { agent: Agent; context: string; n: number };
-export type Plan = (call: Call) => { gaps?: string[]; warning?: boolean; raw?: string; throws?: Error };
+export type Plan = (call: Call) => { gaps?: string[]; warning?: boolean; raw?: string; throws?: Error; finish?: string };
 /** A compact-mode provider whose answer for every call is scripted. */
 export function scripted(plan: Plan = () => ({})) {
   const calls: Call[] = [];
@@ -36,7 +36,7 @@ export function scripted(plan: Plan = () => ({})) {
       if (step.throws) throw step.throws;
       const findings = step.warning ? [{ ref: 1, severity: "WARNING", ruleId: "STYLE", evidence: LINE, message: "Style", recommendation: "Fix" }] : [];
       const text = step.raw ?? JSON.stringify({ findings, gaps: step.gaps ?? [], advisories: [] });
-      return { text, model: "fixture", usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.001 }, finishReason: "stop" };
+      return { text, model: "fixture", usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.001 }, finishReason: step.finish ?? "stop" };
     }
   };
   return { provider, calls };

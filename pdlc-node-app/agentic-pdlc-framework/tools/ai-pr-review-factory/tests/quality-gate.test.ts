@@ -11,8 +11,8 @@ const config = await defaultConfig();
 const fixtures = JSON.parse(await readFile(new URL("./fixtures/regression-gaps.json", import.meta.url), "utf8"));
 const CHECKS = { tests: "PASS", lint: "PASS", sast: "PASS" } as const;
 const diff = "diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -0,0 +1 @@\n+export const a = 1\n";
-const testDiff = (ids: string[]) => diff + "diff --git a/tests/a.test.js b/tests/a.test.js\n--- /dev/null\n+++ b/tests/a.test.js\n@@ -0,0 +1," + ids.length + " @@\n" +
-  ids.map(id => `+test('${id}: covered', () => {})`).join("\n") + "\n";
+const testDiff = (ids: string[]) => diff + "diff --git a/tests/a.test.js b/tests/a.test.js\n--- /dev/null\n+++ b/tests/a.test.js\n@@ -0,0 +1," + ids.length * 3 + " @@\n" +
+  ids.map(id => `+test('${id}: covered', () => {\n+  assert.ok(true)\n+})`).join("\n") + "\n";
 const base: ReviewInput = { id: "PR-1", revision: "abc", diff, checks: CHECKS, requirements: "Plain requirements" };
 const usage = { inputTokens: 1, outputTokens: 1, costUsd: 0 };
 

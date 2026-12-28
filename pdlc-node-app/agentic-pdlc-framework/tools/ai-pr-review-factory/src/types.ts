@@ -2,7 +2,8 @@ export type Agent = "code" | "security" | "architecture" | "testing" | "requirem
 export type Severity = "BLOCKER" | "WARNING" | "SUGGESTION";
 export type Check = "PASS" | "FAIL" | "UNKNOWN";
 export type Finding = { agent: Agent; severity: Severity; ruleId: string; file: string; line: number; evidence: string; message: string; recommendation: string };
-export type ReviewInput = { id: string; revision: string; diff: string; expectedRevision?: string; integrityError?: string; requirements?: string; checks?: Record<string, Check>;
+export type ReviewInput = { id: string; revision: string; diff: string; expectedRevision?: string; headTests?: { file: string; text: string }[];
+  integrityError?: string; requirements?: string; checks?: Record<string, Check>;
   ci?: {revision:string; base:string; ids:Record<string,number|null>; coverage:null|{include:string;exclude:string|null;lines:number;branches:number;functions:number}};
   sources?: {path:string;text:string}[] };
 export type Config = { routeContext?: boolean; agentOutputTokens?: Partial<Record<Agent,number>>; agents: Agent[]; maxInputBytes: number; maxCalls: number; maxObservedCostUsd: number; requiredChecks: string[] };

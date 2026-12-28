@@ -66,7 +66,7 @@ export class OpenRouterProvider implements Provider {
       }),
       signal:AbortSignal.timeout(this.timeoutMs)
     });
-    if (!response.ok) throw new ProviderRejected("OpenRouter HTTP "+response.status+" (check key, credits, model availability or rate limits)");
+    if (!response.ok) throw new ProviderRejected("OpenRouter HTTP "+response.status+" (check key, credits, model availability or rate limits)",response.status);
     const data = await response.json();
     if (data.error) throw new ProviderRejected("OpenRouter returned an error");
     const usage = readUsage(data.usage);

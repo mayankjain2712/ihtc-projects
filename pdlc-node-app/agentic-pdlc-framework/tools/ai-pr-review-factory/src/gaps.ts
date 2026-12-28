@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { addedLines } from "./diff.ts";
+import { proveCriterion } from "./proof.ts";
 import type { Gap, GapClass, ReviewInput, AgentResult } from "./types.ts";
 import type { Policy } from "./policy.ts";
 import { matcher } from "./policy.ts";
@@ -48,7 +49,7 @@ export function rawGaps(results: AgentResult[], engine: string[]): { text: strin
 
 export type MandatoryResult = {
   id: string; description: string; verifier: string; state: "VERIFIED" | "FAILED" | "PENDING"; detail: string;
-  criteria?: { id: string; verified: boolean }[];
+  criteria?: { id: string; verified: boolean; reason?: string }[];
 };
 
 function acceptanceIds(text: string | undefined, policy: Policy): string[] {
@@ -86,7 +87,17 @@ function verifyRevision(input: ReviewInput) {
   return { state: "VERIFIED" as const, detail: "Reviewed revision matches the pull request head" };
 }
 
-function verifyCriteria(input: ReviewInput, policy: Policy, extraTestText: string) {
+/** Test files as proof sources: the exact head files when read from the head SHA, else the PR's added lines. */
+function testSources(input: ReviewInput, policy: Policy) {
+  const test = new RegExp(policy.acceptanceCriteria.testPathPattern);
+  if (input.headTests?.length) return input.headTests.filter(f => test.test(f.file));
+  const byFile = new Map<string, string[]>();
+  for (const l of addedLines(input.diff).filter(l => test.test(l.file))) byFile.set(l.file, [...(byFile.get(l.file) ?? []), l.text]);
+  return [...byFile].map(([file, rows]) => ({ file, text: rows.join("\n") }));
+}
+
+/** A criterion is proven only by an enabled test with assertions in this PR whose CI run passed for this exact head. */
+function verifyCriteria(input: ReviewInput, policy: Policy, _extraTestText: string) {
   const ids = acceptanceIds(input.requirements, policy);
   const rule = policy.acceptanceCriteria;
   if (!ids.length) {
@@ -94,12 +105,19 @@ function verifyCriteria(input: ReviewInput, policy: Policy, extraTestText: strin
     return { state: needed ? "PENDING" as const : "VERIFIED" as const, criteria: [],
       detail: needed ? "No acceptance criterion ids found" : "No acceptance criterion ids in the requirements" };
   }
-  const test = new RegExp(rule.testPathPattern);
-  const text = addedLines(input.diff).filter(l => test.test(l.file)).map(l => l.text).join("\n") + "\n" + extraTestText;
-  const criteria = ids.map(id => ({ id, verified: !rule.requireTestEvidence || text.includes(id) }));
-  const missing = criteria.filter(c => !c.verified).map(c => c.id);
+  const executed = input.checks?.tests === "PASS" && (!input.ci || input.ci.revision === input.revision) &&
+    !(input.expectedRevision && input.expectedRevision !== input.revision);
+  const files = testSources(input, policy);
+  const criteria = ids.map(id => {
+    if (!rule.requireTestEvidence) return { id, verified: true };
+    const proof = proveCriterion(files, id);
+    if (!proof.verified) return { id, verified: false, reason: proof.reason };
+    return executed ? { id, verified: true, reason: proof.reason + "; tests passed for this head" }
+      : { id, verified: false, reason: "test passing for this head SHA is not confirmed" };
+  });
+  const missing = criteria.filter(c => !c.verified);
   return { state: missing.length ? "PENDING" as const : "VERIFIED" as const, criteria,
-    detail: missing.length ? "No test references: " + missing.join(", ") : `${ids.length} criteria referenced by tests` };
+    detail: missing.length ? "Unproven: " + missing.map(c => `${c.id} (${c.reason})`).join("; ") : `${ids.length} criteria proven by enabled, asserting tests that passed for this head` };
 }
 
 /** Deterministic checks of trusted-policy evidence. Agent output can never change these results. */

@@ -40,7 +40,7 @@ mandatoryEvidence:
 
 # Everything an agent reports that is not mandatory is classified here.
 gapClasses:
-  technical: ['missing or failed review', 'usage telemetry', 'output (budget|cap)', 'budget threshold', 'request limit', 'stopping further requests', 'correction failed', 'interrupted', 're-run failed']
+  technical: ['missing or failed review', 'usage telemetry', 'output (budget|cap)', 'budget threshold', 'request limit', 'stopping further requests', 'correction failed', 'interrupted', 're-run failed', 'refused every request']
   informational: ['architecture context', 'intended responsibilit', 'allowed dependenc', 'documented constraint', 'caller inventory', 'repository (variable|permission|setting)', 'standalone', 'ownership', 'eligible to own']
   # anything else: advisory
 
@@ -65,6 +65,7 @@ context:
     imported-dependency: [code, security, architecture, performance]
     related-test: [testing, requirements]
     standards: [code, architecture, requirements]
+    head-version: [code, security, architecture, testing, performance]
 
 evidence:
   maxIterations: 2
@@ -85,9 +86,13 @@ reliability:
   maxBackoffMs: 8000
 
 humanApproval:
-  minimumApprovals: 1
+  # PRODUCTION is the default. DEMO only lowers the required approval count.
+  profile: PRODUCTION
   requiredStatusChecks: ['PDLC live AI review']
   integrationId: 15368
-  requireCodeOwners: true
+  manualMergeOnly: true
   aiMayApprove: false
   aiMayMerge: false
+  profiles:
+    PRODUCTION: {minimumApprovals: 1, requireCodeOwners: true, dismissStaleReviews: true, requireLastPushApproval: true}
+    DEMO: {minimumApprovals: 0, requireCodeOwners: false, dismissStaleReviews: true, requireLastPushApproval: false}

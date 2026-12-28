@@ -34,9 +34,59 @@ Mandatory evidence verifiers (deterministic, no AI): `ci-checks`, `coverage`, `r
 
 Everything lives in `tools/ai-pr-review-factory/policy.yaml`, loaded from the base checkout so a PR cannot weaken it. Sections: `gate`, `acceptanceCriteria`, `mandatoryEvidence`, `gapClasses`, `context`, `evidence`, `reliability`, `humanApproval`. Hard limits are enforced on load: `maxIterations` and `retries` at most 2, `aiMayApprove` and `aiMayMerge` false. Another factory can pass its own file with `--policy` or call `review(input, {provider, policy, reader})`.
 
-## Human approval
+## Call budget
 
-`node install/generate-ruleset.mjs --write` regenerates `install/config/human-review.ruleset.json` from `humanApproval` in the policy (required approvals, code owners, last-push approval, required check `PDLC live AI review`, no bypass). A test fails if the committed file drifts. The workflow has read-only permissions and contains no approve or merge command. Applying the ruleset to GitHub is a manual step for a repository admin.
+Six reviews plus two evidence rounds could want 18 calls, so `maxCalls` is 14. The order of claims is fixed:
+1. Each of the six mandatory reviews has a reserved first call. A retry may use a call only if every agent that has not run yet still keeps its own.
+2. Evidence re-runs get what is left (14 minus the six reviews and their retries). When the limit is hit mid-round, the remaining re-runs are skipped and a TECHNICAL gap names the cut, so the report is never silent.
+3. If the budget ends before a mandatory review runs, that agent is reported as "did not run" and the status is INCOMPLETE. Skipped evidence never produces PASS: unresolved mandatory gaps still block, and a skipped round adds a visible gap.
+
+## Acceptance criterion proof
+
+A test that merely exists is not proof. A criterion is VERIFIED only when all of these hold:
+- an enabled test (not `skip`, `todo`, `xit` or `{skip: true}`, also not inside a skipped `describe`) names the criterion id;
+- that test contains an assertion (comments do not count);
+- the required `tests` CI check passed and the CI evidence belongs to the exact head SHA, with no stale or mismatched revision;
+- the test text comes from this PR (the head file read from the head SHA when available, otherwise the PR's added lines). An older test in the base branch never proves a new criterion.
+
+The verifier scans text. It cannot prove the assertion is meaningful; the reviewer agents and the human still judge that.
+
+## Repository context
+
+- Policy, workflow code and the review runtime come from the trusted base commit.
+- The base commit is read with `git ls-tree`/`cat-file` by SHA, regular blobs only.
+- Head files are fetched as inert git objects and read as text with `--head <sha>` (only when it equals the reviewed revision). They are labelled "UNTRUSTED head commit version" in the prompt and used for context and test-proof scanning. They never change policy, and no head code is checked out, installed or executed in this workflow. A test pins that.
+
+## Failure handling
+
+| Failure | Behaviour |
+|---|---|
+| Timeout | not retried (billing unknown); agent FAILED; INCOMPLETE |
+| Invalid JSON, empty response, truncated output | retried twice (1s, 2s); then FAILED; INCOMPLETE |
+| Rate limit 429, outage 5xx | retried twice; then FAILED; INCOMPLETE |
+| 401, 402, 403 (bad key, no credits) | not retried; all further requests stop; INCOMPLETE |
+| Token or cost budget exhausted | remaining work skipped and reported; INCOMPLETE if a mandatory review is missing |
+| Missing mandatory evidence | MANDATORY gap; INCOMPLETE |
+| Stale SHA, incomplete diff | INCOMPLETE without any model call |
+| Missing or pending CI | INCOMPLETE; failed required CI is FAIL with no model call |
+| Duplicate gaps | merged into one gap, retrieved once |
+
+## Human approval profiles
+
+`humanApproval.profile` in `policy.yaml` selects the posture. **PRODUCTION is the default.**
+
+| | PRODUCTION | DEMO |
+|---|---|---|
+| Independent approvals | 1 | 0 |
+| Code owner and last-push approval | required | not required |
+| Stale approval dismissal | yes | yes |
+| Quality gate check (`PDLC live AI review`) | required | required |
+| Merge | manual only | manual only |
+| AI approve or merge | never | never |
+
+Validation refuses a policy that weakens PRODUCTION, drops the quality gate check, or enables AI approval or merge. DEMO can only lower the approval count.
+
+`node install/generate-ruleset.mjs --write [--profile demo]` writes `config/human-review.ruleset.json` (PRODUCTION) or `config/human-review.demo.ruleset.json`. Tests fail on drift. `check-approvals.mjs <owner/repo> 0` verifies a DEMO repository. The workflow has read-only permissions and no approve or merge command. Applying a ruleset to GitHub is a manual admin step.
 
 ## Report
 
