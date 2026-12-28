@@ -35,6 +35,10 @@ jobs:
           if [[ -f "$tool/github-mcp.mjs" && -f "$tool/cli.ts" && -f "$tool/ci-checks.mjs" ]]; then
             echo "trusted=true" >> "$GITHUB_OUTPUT"
           fi
+          # Quality-gate runtime (policy, context collector, evidence loop) exists on the base branch.
+          if [[ -f "$tool/gate.ts" && -f "$tool/collector.ts" && -f "$tool/../policy.yaml" ]]; then
+            echo "quality=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Bootstrap first PR with mock review only
         if: steps.runtime.outputs.trusted != 'true'
         uses: actions/checkout@v4
@@ -86,6 +90,8 @@ jobs:
       - name: Run review and record verdict
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          QUALITY: ${{ steps.runtime.outputs.quality }}
           LIVE: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
           OPENROUTER_API_KEY: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENROUTER_API_KEY || '' }}
           OPENROUTER_TIMEOUT_MS: ${{ vars.OPENROUTER_TIMEOUT_MS }}
@@ -95,15 +101,22 @@ jobs:
         run: |
           mode=mock
           if [[ "$LIVE" == true ]]; then mode=live; fi
-          node src/cli.ts --input "$RUNNER_TEMP/input.json" "--$mode" --out runs/review || test -s runs/review/report.json
+          extra=()
+          # Trusted base policy, read-only base-commit context and revision binding.
+          if [[ "$QUALITY" == true ]]; then
+            extra=(--policy policy.yaml --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --expected-revision "$EXPECTED_HEAD")
+          fi
+          node src/cli.ts --input "$RUNNER_TEMP/input.json" "--$mode" --out runs/review "${extra[@]}" || test -s runs/review/report.json
           test -s runs/review/report.json || exit 2
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs'
           import report from './runs/review/report.json' with { type: 'json' }
           const { status, blockers, warnings, gaps } = report.gate
+          const why = (report.gate.reasons ?? []).map(r => `- ${r}`).join('\n')
           appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-            `## PR review (${report.provider}) — ${status}\n\n${blockers} blockers, ${warnings} warnings, ${gaps.length} gaps. See the report artifact. INCOMPLETE is not approval.\n`)
-          const eligible = report.provider === 'openrouter' && status === 'PASS' &&
+            `## PR review (${report.provider}) — ${status}\n\n${blockers} blockers, ${warnings} warnings, ${gaps.length} open gaps. See the report artifact. This is not approval.\n\n${why}\n`)
+          const ok = status === 'PASS' || status === 'PASS_WITH_WARNINGS'
+          const eligible = report.provider === 'openrouter' && ok &&
             report.revision === process.env.EXPECTED_HEAD && report.agents.every(a => a.status === 'COMPLETE')
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, eligible
             ? '\nAwaiting independent human review. No automatic merge.\n'

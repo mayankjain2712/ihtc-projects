@@ -1,5 +1,6 @@
 import type { Provider, ProviderResponse, Usage } from "./types.ts";
 import { addedLines } from "./diff.ts";
+import { ProviderRejected } from "./reliability.ts";
 
 function positiveInteger(name: string, maximum = Number.MAX_SAFE_INTEGER) {
   const raw = process.env[name]?.trim();
@@ -65,9 +66,9 @@ export class OpenRouterProvider implements Provider {
       }),
       signal:AbortSignal.timeout(this.timeoutMs)
     });
-    if (!response.ok) throw Error("OpenRouter HTTP "+response.status+" (check key, credits, model availability or rate limits)");
+    if (!response.ok) throw new ProviderRejected("OpenRouter HTTP "+response.status+" (check key, credits, model availability or rate limits)");
     const data = await response.json();
-    if (data.error) throw Error("OpenRouter returned an error");
+    if (data.error) throw new ProviderRejected("OpenRouter returned an error");
     const usage = readUsage(data.usage);
     return {text: data.choices?.[0]?.message?.content ?? "",model:data.model ?? this.model,usage,finishReason:data.choices?.[0]?.finish_reason ?? "unknown"};
   }

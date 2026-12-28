@@ -60,7 +60,8 @@ test("live transport limits output, preserves six independent reviews and report
   const runDir=await mkdtemp(join(tmpdir(),"usage-test-"));
   const provider=new OpenRouterProvider("test","test");
   const result=await review({...input,checks},{provider,runDir});
-  assert.equal(result.gate.status,"PASS");
+  assert.equal(result.gate.status,"PASS_WITH_WARNINGS");
+  assert.equal(result.gate.blockers,0);
   assert.equal(requests.length,6);
   assert.deepEqual(requests.map(r=>r.max_tokens),[200,220,250,300,400,700]);
   for(const r of requests){
@@ -89,11 +90,16 @@ test("truncation and missing reasoning details never become a clean review or ze
         usage:{inputTokens:10,outputTokens:20,costUsd:0}};
     }
   };
-  const result=await review({...input,checks},{provider,runDir:await mkdtemp(join(tmpdir(),"trunc-test-"))});
+  const result=await review({...input,checks},{provider,runDir:await mkdtemp(join(tmpdir(),"trunc-test-")),sleep:async()=>{}});
   assert.equal(result.gate.status,"INCOMPLETE");
   assert.equal(result.telemetry.reasoningTokens,null);
-  assert.equal(result.telemetry.outputTokens,120);
-  assert.ok(result.agents.every(a=>a.status==="FAILED"));
+  // maxCalls is 14: early agents use their two retries, but one call stays reserved for every
+  // agent that has not run yet, so all six get a first attempt. Every attempt is billed and recorded.
+  assert.deepEqual(result.agents.map(a=>a.attempts!.length),[3,3,3,3,1,1]);
+  assert.equal(result.telemetry.calls,14);
+  assert.equal(result.telemetry.outputTokens,280);
+  assert.equal(result.telemetry.retries,8);
+  assert.ok(result.agents.every(a=>a.status==="FAILED" && !!a.error));
 });
 
 test("numbering never silently truncates a large diff or exceeds the context limit", async ()=>{
@@ -120,5 +126,7 @@ test("compact evidence still blocks severe findings and missing CI evidence stil
   }};
   const missing=await review({...input,checks:{}},{provider:noFindings,runDir:await mkdtemp(join(tmpdir(),"ci-test-"))});
   assert.equal(missing.gate.status,"INCOMPLETE");
-  assert.ok(missing.gate.gaps.includes("Required check missing: sast"));
+  const ci=missing.gate.mandatory.find(m=>m.id==="required-ci-checks")!;
+  assert.equal(ci.state,"PENDING");
+  assert.match(ci.detail,/sast/);
 });

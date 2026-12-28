@@ -28,8 +28,10 @@ local .env per its [README](../tools/ai-pr-review-factory/README.md), then
 replace --mock with --live. Never substitute mock results for live approval.
 
 Read the printed report path and summarize revision, mode, findings with file
-and line, warnings, gaps and gate status. Exit 0 means PASS, 1 means FAIL,
-and 2 means INCOMPLETE or execution error. If this gate was requested for PR
-publication, stop on any error, missing report or non-PASS result. Require a
-live PASS for the current head and intended base before proceeding. Regenerate
+and line, warnings, gaps and gate status. Exit 0 means PASS or PASS_WITH_WARNINGS, 1 means FAIL,
+and 2 means INCOMPLETE or execution error. Report resolved, mandatory and
+advisory gaps, evidence sources, retries, tokens, cost and the gate reasons. If this gate was requested for PR
+publication, stop on any error, missing report or result other than PASS or
+PASS_WITH_WARNINGS. Require a
+live PASS or PASS_WITH_WARNINGS for the current head and intended base before proceeding. Regenerate
 input and rerun after changes to either ref. Never publish from this skill.

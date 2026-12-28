@@ -1,0 +1,93 @@
+# Trusted review policy. Loaded from the BASE commit in CI, so a pull request can
+# never relax its own gate. Supported YAML subset only (see src/yaml-lite.ts).
+version: 1
+
+gate:
+  requiredChecks: [tests, lint, sast]
+  coverage: {lines: 90, branches: 85, functions: 90}
+  # A finding is a critical security violation when it is a BLOCKER from one of
+  # these agents, or carries one of these rule ids from any agent.
+  criticalSecurity:
+    agents: [security]
+    ruleIds: [HARDCODED_SECRET, SQL_INJECTION, COMMAND_INJECTION, AUTH_BYPASS]
+
+acceptanceCriteria:
+  # Every id found in the requirements must appear in an added test line.
+  idPattern: '\b[A-Z][A-Z0-9]*-\d+-AC-\d+\b'
+  requireTestEvidence: true
+  testPathPattern: '(^|/)(tests?|__tests__)/'
+  requireCriteria: false
+
+# Mandatory evidence is defined here and by acceptance criteria only. An agent gap
+# that matches an unverified item stays MANDATORY. Agents cannot add or downgrade items.
+mandatoryEvidence:
+  - id: required-ci-checks
+    verifier: ci-checks
+    description: Every required CI check passed for this head
+    match: 'required (ci )?checks?|ci check id'
+  - id: coverage-thresholds
+    verifier: coverage
+    description: Coverage thresholds verified for this revision
+    match: 'coverage (threshold|evidence)'
+  - id: revision-integrity
+    verifier: revision
+    description: Reviewed revision equals the pull request head and the diff is complete
+    match: 'stale (review|revision|ci)|sha mismatch|revision mismatch|incomplete diff'
+  - id: acceptance-test-mapping
+    verifier: acceptance-tests
+    description: Each acceptance criterion id is referenced by an added test
+    match: 'acceptance criteri(on|a) .*(not|no|missing).*test'
+
+# Everything an agent reports that is not mandatory is classified here.
+gapClasses:
+  technical: ['missing or failed review', 'usage telemetry', 'output (budget|cap)', 'budget threshold', 'request limit', 'stopping further requests', 'correction failed', 'interrupted', 're-run failed']
+  informational: ['architecture context', 'intended responsibilit', 'allowed dependenc', 'documented constraint', 'caller inventory', 'repository (variable|permission|setting)', 'standalone', 'ownership', 'eligible to own']
+  # anything else: advisory
+
+context:
+  # The first pass uses the initial budget; evidence rounds may use the rest of the total.
+  maxBytes: 60000
+  initialMaxBytes: 30000
+  perAgentBytes: 40000
+  maxFiles: 24
+  initialMaxFiles: 12
+  maxBytesPerFile: 6000
+  routeGlobs: ['**/app.js', '**/app.ts', '**/server.js', '**/*routes*.js', '**/*routes*.ts', '**/router*.js']
+  configGlobs: [package.json, tsconfig.json, 'eslint*.js', '.github/workflows/*.yml']
+  standardsFiles: [config/project.yaml, AGENTS.md, .cursor/rules/05-code-review.mdc]
+  testDirs: [tests, test, __tests__]
+  sourceExtensions: ['.js', '.mjs', '.cjs', '.ts']
+  # Which agents see which kinds of context (kinds not listed go to every agent).
+  routing:
+    base-version: [code, security, architecture, testing, requirements, performance]
+    route-registration: [code, security, architecture, testing]
+    app-config: [code, security, architecture, testing]
+    imported-dependency: [code, security, architecture, performance]
+    related-test: [testing, requirements]
+    standards: [code, architecture, requirements]
+
+evidence:
+  maxIterations: 2
+  maxCostUsd: 0.2
+  # Gap text pattern -> kinds of context that could resolve it.
+  hints:
+    - {pattern: 'query.?parser|query parameter|express', kinds: [app-config, route-registration]}
+    - {pattern: 'route|handler|head\b|registration', kinds: [route-registration]}
+    - {pattern: 'baseline|pre-change|previous behavio', kinds: [base-version]}
+    - {pattern: '\btests?\b|coverage', kinds: [related-test]}
+    - {pattern: 'architecture|layer|responsibilit|depend', kinds: [standards, imported-dependency]}
+    - {pattern: 'workflow|ci job', kinds: [app-config]}
+
+reliability:
+  retries: 2
+  backoffMs: 1000
+  backoffFactor: 2
+  maxBackoffMs: 8000
+
+humanApproval:
+  minimumApprovals: 1
+  requiredStatusChecks: ['PDLC live AI review']
+  integrationId: 15368
+  requireCodeOwners: true
+  aiMayApprove: false
+  aiMayMerge: false
