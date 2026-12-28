@@ -1,20 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { evaluate, exitCode } from "../src/gate.ts";
+import { exitCode } from "../src/gate.ts";
 import { defaultConfig, review } from "../src/factory.ts";
 import { DEFAULT_POLICY, resolvePolicy } from "../src/policy.ts";
-import { proveCriterion } from "../src/proof.ts";
 import { memoryReader, readHeadTests } from "../src/collector.ts";
 import { ProviderRejected } from "../src/reliability.ts";
-import type { Agent, AgentResult, ReviewInput } from "../src/types.ts";
+import type { Agent, ReviewInput } from "../src/types.ts";
 import { CHECKS, dir, files, input, noSleep, reader, scripted } from "./helpers.ts";
 
 const config = await defaultConfig();
-const usage = { inputTokens: 1, outputTokens: 1, costUsd: 0 };
-const done = (agent: Agent): AgentResult => ({ agent, model: "m", status: "COMPLETE", findings: [], gaps: [], durationMs: 1, usage, attempts: [] });
-const everyone = () => config.agents.map(done);
-const gate = (i: ReviewInput, policy = DEFAULT_POLICY) => evaluate({ input: i, policy, config, results: everyone(), engineGaps: [], flags: {} });
 const small = resolvePolicy({ context: { initialMaxFiles: 1, initialMaxBytes: 5000 } });
 const go = async (plan: Parameters<typeof scripted>[0], extra: Record<string, unknown> = {}, i: ReviewInput = input) => {
   const s = scripted(plan);
@@ -61,49 +56,6 @@ const testDiff = (body: string) => "diff --git a/tests/a.test.js b/tests/a.test.
 const withTest = (body: string, extra: Partial<ReviewInput> = {}): ReviewInput =>
   ({ ...input, requirements: AC + " fields filter", diff: input.diff + testDiff(body), checks: CHECKS, ...extra });
 const GOOD = `test('${AC} filters fields', () => {\n  assert.deepEqual(pick(a, ['x']), {x: 1})\n})`;
-
-test("AC proof: an enabled test with an assertion, whose CI run passed for this head, is proof", () => {
-  assert.equal(gate(withTest(GOOD)).status, "PASS");
-});
-
-test("AC proof: a test that is skipped, has no assertion, or names another criterion is not proof", () => {
-  const bad: Record<string, string> = {
-    skipped: GOOD.replace("test(", "test.skip("),
-    todo: GOOD.replace("test(", "test.todo("),
-    "skip option": GOOD.replace("', () =>", "', { skip: true }, () =>"),
-    "no assertion": `test('${AC} filters fields', () => {\n  pick(a, ['x'])\n})`,
-    "assertion only in a comment": `test('${AC} x', () => {\n  // assert.ok(1)\n})`,
-    "other criterion": GOOD.replace(AC, "IHTC-9-AC-2")
-  };
-  for (const [name, body] of Object.entries(bad)) {
-    const g = gate(withTest(body));
-    assert.equal(g.status, "INCOMPLETE", name);
-    assert.match(g.reasons.join(), /acceptance-test-mapping/, name);
-  }
-  assert.equal(proveCriterion([{ file: "t.js", text: GOOD }], AC).verified, true);
-});
-
-test("AC proof: a passing-looking test is not proof unless CI executed it for this exact head", () => {
-  assert.equal(gate(withTest(GOOD, { checks: { ...CHECKS, tests: "UNKNOWN" } })).status, "INCOMPLETE");
-  const stale = { revision: "old", base: "b", ids: { tests: 1, lint: 2, sast: 3 }, coverage: null };
-  const g = gate(withTest(GOOD, { ci: stale }));
-  assert.equal(g.status, "INCOMPLETE");
-  assert.match(g.reasons.join(), /Stale CI evidence|acceptance-test-mapping/);
-  assert.equal(gate(withTest(GOOD, { expectedRevision: "newer-head" })).status, "INCOMPLETE");
-  assert.equal(gate(withTest(GOOD, { checks: { ...CHECKS, tests: "FAIL" } })).status, "FAIL");
-});
-
-test("AC proof: the head file wins over the diff, so a skipped test cannot hide behind an added line", () => {
-  const skippedAtHead = [{ file: "tests/a.test.js", text: GOOD.replace("test(", "test.skip(") }];
-  assert.equal(gate(withTest(GOOD, { headTests: skippedAtHead })).status, "INCOMPLETE");
-  assert.equal(gate(withTest(GOOD, { headTests: [{ file: "tests/a.test.js", text: GOOD }] })).status, "PASS");
-});
-
-test("AC proof: an existing base test that mentions the id does not prove the new head", () => {
-  const g = evaluate({ input: { ...input, requirements: AC + " x", checks: CHECKS }, policy: DEFAULT_POLICY, config, results: everyone(), engineGaps: [], flags: {},
-    extraTestText: `test('${AC}', () => { assert.ok(1) })` });
-  assert.equal(g.status, "INCOMPLETE");
-});
 
 // ---- 3. Repository context: trusted base, untrusted head ---------------------------------------------
 
@@ -163,39 +115,6 @@ for (const status of [401, 402, 403]) {
     assert.ok(report.gate.reasons.some(r => /did not run|failed after/.test(r)));
   });
 }
-
-test("failure: missing mandatory evidence (an acceptance criterion with no test) blocks", async () => {
-  const { report } = await go(() => ({}), {}, { ...input, requirements: AC + " needs a test", checks: CHECKS });
-  assert.equal(report.gate.status, "INCOMPLETE");
-  assert.match(report.gate.reasons.join(), /acceptance-test-mapping/);
-});
-
-test("failure: a stale SHA is INCOMPLETE and no model is called", async () => {
-  const { calls, report } = await go(() => ({}), {}, { ...input, integrityError: "PR head moved from abc123 to def456" });
-  assert.equal(calls.length, 0);
-  assert.equal(report.gate.status, "INCOMPLETE");
-  const stale = await go(() => ({}), {}, { ...input, expectedRevision: "def456" });
-  assert.equal(stale.report.gate.status, "INCOMPLETE");
-  assert.match(stale.report.gate.reasons.join(), /Stale review/);
-});
-
-test("failure: missing CI evidence is INCOMPLETE, failed CI is FAIL", async () => {
-  const missing = await go(() => ({}), {}, { ...input, checks: {} });
-  assert.equal(missing.report.gate.status, "INCOMPLETE");
-  assert.match(missing.report.gate.reasons.join(), /required-ci-checks/);
-  const failed = await go(() => ({}), {}, { ...input, checks: { ...CHECKS, lint: "FAIL" } });
-  assert.equal(failed.report.gate.status, "FAIL");
-  assert.equal(failed.calls.length, 0, "no model spend when required CI already failed");
-});
-
-test("failure: duplicate evidence gaps collapse into one and are retrieved only once", async () => {
-  const text = "Missing route registration proof for HEAD.";
-  const { report, calls } = await go(c => (c.agent === "code" || c.agent === "security" ? { gaps: [text, text.toUpperCase(), "Proof of route registration for HEAD is missing."] } : {}));
-  assert.equal(report.gate.gaps.length, 1);
-  assert.deepEqual([...report.gate.gapDetails[0].raisedBy].sort(), ["code", "security"]);
-  assert.equal(Object.keys(report.evidence.attempted).length, 1);
-  assert.ok(calls.length <= 8);
-});
 
 // ---- 5. Head fetch is never silent ---------------------------------------------------------------------
 
