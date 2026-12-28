@@ -63,3 +63,16 @@ test("gitReader reads blobs of one commit, never symlinks or traversal", () => {
   assert.deepEqual(r.grep("a.js", ["tests"]), ["tests/a.test.js"]);
   assert.throws(() => gitReader(repo, "main"), /full commit SHA/);
 });
+
+test("gitReader ignores replacement refs, so the SHA always names the real tree", () => {
+  const repo = mkdtempSync(join(tmpdir(), "gr-"));
+  const git = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" }).trim();
+  git("init", "-q"); git("config", "user.email", "t@example.test"); git("config", "user.name", "t");
+  mkdirSync(join(repo, "src"));
+  writeFileSync(join(repo, "src/a.js"), "real\n"); git("add", "-A"); git("commit", "-qm", "base");
+  const sha = git("rev-parse", "HEAD");
+  writeFileSync(join(repo, "src/a.js"), "forged\n"); git("add", "-A"); git("commit", "-qm", "forged");
+  git("replace", sha, git("rev-parse", "HEAD"));
+  assert.equal(git("cat-file", "blob", sha + ":src/a.js"), "forged", "the replacement ref is active for plain git");
+  assert.equal(gitReader(repo, sha).read("src/a.js"), "real\n");
+});
