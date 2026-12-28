@@ -1,0 +1,43 @@
+// Static proof that a test really covers an acceptance criterion. Test text is untrusted data:
+// it is only scanned, never executed. Execution evidence comes from the CI check for the head SHA.
+export type SourceFile = { file: string; text: string };
+export type Proof = { verified: boolean; reason: string };
+
+const HEADER = /^\s*(?:x?(?:it|test|describe)|(?:it|test|describe)\.\w+)\s*\(/;
+const SKIPPED = /^\s*(?:x(?:it|test|describe)\b|(?:it|test|describe)\.(?:skip|todo)\b)|\{[^}]*\b(?:skip|todo)\s*:\s*(?!false)[^}]*\}/;
+const ASSERTION = /\b(?:assert(?:\.\w+)?|expect|should)\s*[.(]|\bt\.(?:assert|equal|ok|deepEqual|throws|is|not)\w*\s*\(/;
+
+const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+
+type Block = { start: number; end: number; header: string };
+const indent = (l: string) => l.length - l.trimStart().length;
+const closer = (l: string) => /^\s*[})\]]/.test(l);
+
+/** A block runs from its header to the next non-blank line that is not indented deeper (closers included). */
+function blocks(rows: string[]): Block[] {
+  return rows.flatMap((row, start) => {
+    if (!HEADER.test(row)) return [];
+    const next = rows.findIndex((r, j) => j > start && r.trim() && indent(r) <= indent(row));
+    const end = next < 0 ? rows.length : closer(rows[next]) && indent(rows[next]) === indent(row) ? next + 1 : next;
+    return [{ start, end, header: row }];
+  });
+}
+
+function leafResults(text: string, id: string) {
+  const rows = text.split("\n"), all = blocks(rows);
+  const inside = (a: Block, b: Block) => a !== b && a.start >= b.start && a.end <= b.end;
+  return all.filter(b => !all.some(o => inside(o, b))).map(leaf => {
+    const chain = all.filter(b => b === leaf || inside(leaf, b));
+    const body = rows.slice(leaf.start, leaf.end).join("\n");
+    return { skipped: chain.some(b => SKIPPED.test(b.header)), mentions: chain.some(b => b.header.includes(id)) || body.includes(id), asserts: ASSERTION.test(stripComments(body)) };
+  });
+}
+
+export function proveCriterion(files: SourceFile[], id: string): Proof {
+  const found = files.flatMap(f => leafResults(f.text, id)).filter(l => l.mentions);
+  if (!found.length) return { verified: false, reason: "no test names " + id };
+  const live = found.filter(l => !l.skipped);
+  if (!live.length) return { verified: false, reason: "every test for " + id + " is skipped" };
+  if (!live.some(l => l.asserts)) return { verified: false, reason: "tests for " + id + " contain no assertion" };
+  return { verified: true, reason: "an enabled test with assertions names " + id };
+}
