@@ -234,3 +234,21 @@ test("a security agent's finding still counts as critical when another agent rep
   assert.equal(g.status, "FAIL");
   assert.match(g.reasons.join(), /critical security/);
 });
+
+test("head files fetched but no test file readable never falls back to diff fragments", () => {
+  const good = "test('IHTC-9-AC-1: covered', () => {\n  assert.ok(true)\n})\n";
+  const input = { ...base, requirements: "IHTC-9-AC-1 first", diff: testDiff(["IHTC-9-AC-1"]), headStatus: "fetched" as const };
+  assert.equal(run({ ...input, headTests: [{ file: "tests/a.test.js", text: good }] }, all()).status, "PASS");
+  for (const headTests of [[], undefined]) assert.equal(run({ ...input, headTests }, all()).status, "INCOMPLETE");
+});
+
+test("the same text in another block of the same file cannot satisfy the criterion: head files bind by line number", () => {
+  const header = "test('IHTC-9-AC-1: covered', () => {";
+  const headFile = [header, "  assert.ok(true)", "})", "", header, "  run()", "})", ""].join("\n");
+  const diffAdding = (start: number) => "diff --git a/tests/a.test.js b/tests/a.test.js\n--- a/tests/a.test.js\n+++ b/tests/a.test.js\n@@ -" + (start - 1) + ",0 +" + start + ",3 @@\n" +
+    `+${header}\n+  run()\n+})\n`;
+  const input = { ...base, requirements: "IHTC-9-AC-1 first", headStatus: "fetched" as const, headTests: [{ file: "tests/a.test.js", text: headFile }] };
+  assert.equal(run({ ...input, diff: diffAdding(5) }, all()).status, "INCOMPLETE", "the added block (line 5) has no assertion; the old block is unchanged");
+  const fixed = headFile.replace("  run()", "  assert.ok(true)");
+  assert.equal(run({ ...input, headTests: [{ file: "tests/a.test.js", text: fixed }], diff: diffAdding(5) }, all()).status, "PASS");
+});
