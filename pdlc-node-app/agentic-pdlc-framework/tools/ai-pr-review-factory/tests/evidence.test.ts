@@ -61,7 +61,14 @@ test('optional suggestions stay visible while mandatory gaps, unknown coverage a
   const pass=await run(input)
   assert.equal(pass.status,'PASS')
   assert.ok(pass.advisories.includes('testing: Optional example'))
-  assert.equal((await run(input,['Missing required behavior'])).status,'INCOMPLETE')
+  // Agent wording alone never blocks: a generic gap is advisory and the review still passes with warnings.
+  const advisory=await run(input,['Missing required behavior'])
+  assert.equal(advisory.status,'PASS_WITH_WARNINGS')
+  assert.equal(advisory.advisoryGaps.length,1)
+  // A gap that names a mandatory policy item stays blocking until the deterministic verifier passes.
+  const mandatory=await run({...input,ci:{...ci,coverage:null}},['Coverage threshold evidence is missing'])
+  assert.equal(mandatory.status,'INCOMPLETE')
+  assert.equal(mandatory.unresolvedMandatory[0].rule,'coverage-thresholds')
   assert.equal((await run({...input,ci:{...ci,coverage:null}})).status,'INCOMPLETE')
   assert.equal((await run({...input,ci:{...ci,ids:{...ci.ids,tests:null}}})).status,'INCOMPLETE')
   await assert.rejects(run({...input,revision:'other'}),/Stale CI/)
