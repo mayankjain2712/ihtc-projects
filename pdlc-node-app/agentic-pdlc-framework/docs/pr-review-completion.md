@@ -270,3 +270,22 @@ Each has a reproduction in `tests/runtime-defects.test.ts`.
 The two earlier open cases are fixed: a function expression before `skip`/`todo`, and quoted or computed `skip`/`todo` keys. `src/header.ts` reads the call arguments with a small lexer (strings, templates, brackets) instead of regexes. Spreads, computed keys, dynamic values, shorthand and options passed by variable are ambiguous and count as skipped, so the criterion stays unproven (INCOMPLETE).
 
 Remaining limitations: the scan is still static (it never runs the test), a callback that is not an inline function (`test('x', handler)`) is ambiguous and unproven, and execution proof is per CI suite, not per individual test.
+
+## Second review of PR 4: five more defects
+
+The rerun of the review on the wiring PR ran four of six agents (the cost threshold stopped it) and reported 12 blockers. Each was probed offline first. Tests are in `tests/runtime-defects.test.ts` and `tests/proof.test.ts`; each fails on the previous code.
+
+| Finding | Result | Resolution |
+|---|---|---|
+| Escaped, numeric or unreadable option entries count as proof (`header.ts`) | Confirmed | Any entry that is not a plain readable property name counts as skipped. |
+| A head reader bound to another commit is accepted (`factory.ts`) | Confirmed | `review()` requires `headReader.rev === input.revision`; otherwise an integrity error makes the gate INCOMPLETE. |
+| A re-run clears a gap whose evidence never reached the prompt | Confirmed | A gap counts as answered only if a source retrieved for it is in that agent's composed prompt. Otherwise it is carried. |
+| A valid BLOCKER is lost on a clean retry | Confirmed | Valid BLOCKERs from rejected attempts are kept, even when the agent ends FAILED. |
+| Retry admission ignores the current agent's earlier spend | Confirmed (bounded, not fail-open) | Admission counts earlier attempts of the agent and the testing correction. |
+| `{ /* flaky */ skip: true }` counts as proof | False positive. Comments are removed before the header is read. | Test added. |
+| Missing head commit reported as fetched | Reporting inaccuracy only. Acceptance criteria then give INCOMPLETE. | None. |
+| Cache key and digest recomputable by the cache writer | Limitation. The cache is a local file of the same job and never feeds acceptance proof. | None. |
+
+A matrix test runs retries, partial replies and budget ends against missing CI, stale CI and a missing test. None gives PASS or PASS_WITH_WARNINGS.
+
+Cost configuration: `maxObservedCostUsd` (0.50) lives only in `factory.config.json` of the trusted base. The workflow rewrites timeout, output tokens and the input floor from Actions variables, but has no variable for the cost threshold.
