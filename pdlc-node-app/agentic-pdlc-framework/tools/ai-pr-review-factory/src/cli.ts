@@ -27,8 +27,11 @@ try {
     const hs=values["head-status"];
     if (hs && !["fetched","failed","not-attempted"].includes(hs)) throw Error("Invalid --head-status");
     // "fetched" must be backed by a usable head reader; anything else is a failure, never silently diff-only.
-    input.headStatus=hs==="failed"||(hs==="fetched"&&!headOk) ? "failed" : hs==="fetched" ? "fetched" : (headOk ? "fetched" : "not-attempted");
-    const headReader=headOk&&values.repo?gitReader(values.repo,values.head!):undefined;
+    // A head commit that is not in the repository is a failed fetch, whatever the strings say.
+    let headReader=headOk&&values.repo?gitReader(values.repo,values.head!):undefined;
+    const headMissing=!!headReader&&(()=>{ try { headReader!.list(); return false; } catch { return true; } })();
+    if (headMissing) headReader=undefined;
+    input.headStatus=hs==="failed"||headMissing||(hs==="fetched"&&!headOk) ? "failed" : hs==="fetched" ? "fetched" : (headOk ? "fetched" : "not-attempted");
     let evidenceCache:Ledger|undefined;
     if (values["evidence-cache"]) {
       try { evidenceCache=JSON.parse(await readFile(values["evidence-cache"],"utf8")); } catch(e) { if ((e as NodeJS.ErrnoException).code!=="ENOENT") throw e; }

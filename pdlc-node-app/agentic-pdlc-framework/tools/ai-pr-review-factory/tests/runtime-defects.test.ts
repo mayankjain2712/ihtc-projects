@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { review, defaultConfig } from "../src/factory.ts";
 import { resolvePolicy } from "../src/policy.ts";
 import { memoryReader } from "../src/collector.ts";
-import { CHECKS, LINE, dir, input, noSleep, reader } from "./helpers.ts";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CHECKS, LINE, ciFor, dir, input, noSleep, reader } from "./helpers.ts";
 
 // Regression tests for the second review of the wiring PR. Each defect was reproduced before it was fixed.
 const small = resolvePolicy({ context: { initialMaxFiles: 1, initialMaxBytes: 5000 } });
@@ -73,3 +78,61 @@ test("D5: retries count every observed charge, including the current agent's ear
   assert.equal(roomy.calls.filter(c => c === "code").length, 3, "with budget left the normal retries still happen");
 });
 
+
+// ---- Third review of the wiring PR ---------------------------------------------------------------------
+const ROUTE = "Missing route registration proof needed to verify HEAD uses the same handler.";
+const gapOnce = JSON.stringify({ findings: [], gaps: [ROUTE], advisories: [] });
+const MISMATCH = { ...BLOCKER("quote of another line"), ruleId: "Z", evidence: "not the added line" };
+
+test("E1: a BLOCKER survives successful and failed evidence reruns", async () => {
+  const first = JSON.stringify({ findings: [BLOCKER()], gaps: [ROUTE], advisories: [] });
+  const okRerun = await run(fake((a, n) => ({ text: a === "code" && n === 1 ? first : OK })));
+  assert.equal(okRerun.gate.status, "FAIL", "kept through a clean rerun");
+  const failedRerun = await run(fake((a, n) => ({ text: a !== "code" ? OK : n === 1 ? gapOnce : n === 2 ? JSON.stringify({ findings: [BLOCKER(), BAD], gaps: [], advisories: [] }) : "garbage" })));
+  assert.equal(failedRerun.agents.find(a => a.agent === "code")!.status, "COMPLETE", "the first pass stays the retained review");
+  assert.equal(failedRerun.gate.blockers, 1, "a valid BLOCKER from the failed rerun is not dropped");
+  assert.equal(failedRerun.gate.status, "FAIL");
+});
+
+test("E2: a base reader bound to a different commit than the CI evidence is refused", async () => {
+  const wrong = await run(fake(() => ({ text: OK })), { reader: memoryReader({}, "e".repeat(40)) });
+  assert.equal(wrong.gate.status, "INCOMPLETE");
+  assert.match(wrong.gate.reasons.join(), /Base reader is bound to e{40}/);
+  const right = await run(fake(() => ({ text: OK })), { reader: memoryReader({}, input.ci!.base) });
+  assert.doesNotMatch(right.gate.reasons.join(), /Base reader/);
+});
+
+test("E3: the on-disk marker still names the agent while its retry is in flight, so a crash fails closed", async () => {
+  const runDir = await dir(); let codeCalls = 0, marker = "";
+  const provider = { id: "fixture", model: "f", compact: true, async review({ agent }: { agent: string }) {
+    if (agent === "code" && ++codeCalls === 2) marker = JSON.parse(await readFile(runDir + "/checkpoint.json", "utf8")).inFlight;
+    return { text: agent === "code" && codeCalls === 1 ? "garbage" : OK, model: "f", usage: { inputTokens: 1, outputTokens: 1, costUsd: 0.1 }, finishReason: "stop" as const };
+  } } as never;
+  await review(input, { provider, policy: small, reader: reader(), runDir, sleep: noSleep });
+  assert.equal(marker, "code");
+});
+
+test("E4: a head commit that is not in the repository is a failed fetch and acceptance stays unverified", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "h-")), sh = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" }).trim();
+  sh("init", "-q"); sh("config", "user.email", "t@e.test"); sh("config", "user.name", "t"); writeFileSync(join(repo, "a"), "x"); sh("add", "-A"); sh("commit", "-qm", "b");
+  const base = sh("rev-parse", "HEAD"), head = "f".repeat(40), out = join(repo, "out"), inp = join(repo, "in.json");
+  writeFileSync(inp, JSON.stringify({ ...input, revision: head, ci: ciFor(head), requirements: AC + " x", checks: CHECKS }));
+  spawnSync("node", [join(import.meta.dirname, "../src/cli.ts"), "--input", inp, "--mock", "--repo", repo, "--base", base, "--head", head, "--out", out], { stdio: "ignore" });
+  const report = JSON.parse(await readFile(out + "/report.json", "utf8"));
+  assert.equal(report.evidence.headFetch.status, "failed");
+  assert.match(report.gate.mandatory.find((m: { verifier: string }) => m.verifier === "acceptance-tests").detail, /could not be fetched/);
+  assert.notEqual(report.gate.status, "PASS");
+});
+
+test("E5: replayed rejected architecture output keeps its valid BLOCKER, and a failed required agent cannot pass", async () => {
+  const rejected = JSON.stringify({ findings: [BLOCKER(), MISMATCH], gaps: [], advisories: [] });
+  const f = fake(a => ({ text: a === "architecture" ? rejected : OK }));
+  const r = await run(f);
+  const arch = r.agents.find(a => a.agent === "architecture")!;
+  assert.equal(arch.status, "FAILED");
+  assert.match(arch.error!, /evidence does not match/);
+  assert.equal(f.calls.filter(c => c === "architecture").length, 3, "bounded retries");
+  assert.equal(r.gate.status, "FAIL");
+  const noBlocker = await run(fake(a => ({ text: a === "architecture" ? JSON.stringify({ findings: [MISMATCH], gaps: [], advisories: [] }) : OK })));
+  assert.equal(noBlocker.gate.status, "INCOMPLETE", "a required agent that never completed is never a pass");
+});
