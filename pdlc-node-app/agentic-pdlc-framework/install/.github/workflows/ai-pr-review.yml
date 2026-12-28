@@ -64,8 +64,10 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           if git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 --no-write-fetch-head origin "$EXPECTED_HEAD"; then
             echo "fetched=true" >> "$GITHUB_OUTPUT"
+            echo "status=fetched" >> "$GITHUB_OUTPUT"
           else
-            echo "Head objects unavailable; reviewing the diff only."
+            echo "::warning::Head commit objects could not be fetched. Optional context is skipped; evidence that needs head files will be INCOMPLETE."
+            echo "status=failed" >> "$GITHUB_OUTPUT"
           fi
       - name: Verify CI results for this head
         if: steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
@@ -108,6 +110,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           QUALITY: ${{ steps.runtime.outputs.quality }}
           HEAD_FETCHED: ${{ steps.head.outputs.fetched }}
+          HEAD_STATUS: ${{ steps.head.outputs.status }}
           LIVE: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
           OPENROUTER_API_KEY: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENROUTER_API_KEY || '' }}
           OPENROUTER_TIMEOUT_MS: ${{ vars.OPENROUTER_TIMEOUT_MS }}
@@ -122,6 +125,7 @@ jobs:
           if [[ "$QUALITY" == true ]]; then
             extra=(--policy policy.yaml --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --expected-revision "$EXPECTED_HEAD")
             if [[ "$HEAD_FETCHED" == true ]]; then extra+=(--head "$EXPECTED_HEAD"); fi
+            extra+=(--head-status "${HEAD_STATUS:-not-attempted}")
           fi
           node src/cli.ts --input "$RUNNER_TEMP/input.json" "--$mode" --out runs/review "${extra[@]}" || test -s runs/review/report.json
           test -s runs/review/report.json || exit 2
@@ -131,7 +135,7 @@ jobs:
           const { status, blockers, warnings, gaps } = report.gate
           const why = (report.gate.reasons ?? []).map(r => `- ${r}`).join('\n')
           appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-            `## PR review (${report.provider}) — ${status}\n\n${blockers} blockers, ${warnings} warnings, ${gaps.length} open gaps. See the report artifact. This is not approval.\n\n${why}\n`)
+            `## PR review (${report.provider}) — ${status}\n\n${blockers} blockers, ${warnings} warnings, ${gaps.length} open gaps. See the report artifact. This is not approval.\n\n${why}\n\nHead fetch: ${report.evidence?.headFetch?.status ?? 'unknown'} (${report.evidence?.headFetch?.detail ?? 'not reported'})\n`)
           const ok = status === 'PASS' || status === 'PASS_WITH_WARNINGS'
           const eligible = report.provider === 'openrouter' && ok &&
             report.revision === process.env.EXPECTED_HEAD && report.agents.every(a => a.status === 'COMPLETE')

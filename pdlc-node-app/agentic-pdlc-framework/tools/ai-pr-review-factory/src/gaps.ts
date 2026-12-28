@@ -105,6 +105,11 @@ function verifyCriteria(input: ReviewInput, policy: Policy, _extraTestText: stri
     return { state: needed ? "PENDING" as const : "VERIFIED" as const, criteria: [],
       detail: needed ? "No acceptance criterion ids found" : "No acceptance criterion ids in the requirements" };
   }
+  // Proof lives in head test files. If they could not be fetched, the evidence is unavailable, not assumed.
+  if (rule.requireTestEvidence && input.headStatus === "failed") {
+    const criteria = ids.map(id => ({ id, verified: false, reason: "head files unavailable" }));
+    return { state: "PENDING" as const, criteria, detail: "Head commit files could not be fetched; acceptance tests cannot be verified" };
+  }
   const executed = input.checks?.tests === "PASS" && (!input.ci || input.ci.revision === input.revision) &&
     !(input.expectedRevision && input.expectedRevision !== input.revision);
   const files = testSources(input, policy);

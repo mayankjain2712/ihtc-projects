@@ -184,6 +184,7 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
     const checkpoint=()=>atomic(statePath,state);
     const failedCI=provider.compact && config.requiredChecks.some(key=>input.checks?.[key]==="FAIL");
     if (failedCI) extraGaps.push("Required CI failed before model review");
+    if (input.headStatus==="failed") extraGaps.push("Head commit files could not be fetched; the head version of changed files was not used as optional context");
 
     // One agent, with validation, bounded retries and exponential backoff. Failures are never dropped.
     async function runAgent(agent:Agent, ctx:string, diff:string, outputLimit:number|undefined, round:number) {
@@ -363,7 +364,7 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
     for (const r of state.results) if (r.status==="COMPLETE" && !r.usage) extraGaps.push(r.agent+": missing usage telemetry");
     const gate=current();
     const retries=state.results.reduce((n,r)=>n+Math.max(0,(r.attempts?.length??1)-1),0);
-    const evidence={revision:input.revision,sources:state.ledger.items.map(({text,...rest})=>(void text,rest)),rounds:state.ledger.rounds,
+    const evidence={revision:input.revision,headFetch:headFetch(input,options),sources:state.ledger.items.map(({text,...rest})=>(void text,rest)),rounds:state.ledger.rounds,
       attempted:state.ledger.attempted,contextBytes:state.ledger.items.reduce((n,i)=>n+i.bytes,0),
       approxContextTokens:Math.ceil(state.ledger.items.reduce((n,i)=>n+i.bytes,0)/4),budget:{maxBytes:policy.context.maxBytes,maxFiles:policy.context.maxFiles,maxCostUsd:policy.evidence.maxCostUsd}};
     const report={id:input.id,revision:input.revision,runDir:dir,provider:provider.id,ci:input.ci,gate,agents:state.results,testingCorrection:state.retry,evidence,
@@ -380,6 +381,14 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
   } finally { await lock.close();await unlink(lockPath); }
 }
 
+/** Whether head files were available. A failed fetch is always reported, never silent. */
+function headFetch(input:ReviewInput, options:ReviewOptions) {
+  const status=input.headStatus ?? (options.headReader ? "fetched" : "not-attempted");
+  const detail:Record<string,string>={fetched:"Head files read as untrusted data",
+    failed:"Head fetch failed. Optional context skipped; mandatory evidence that needs head files is unverified",
+    "not-attempted":"Head files were not requested (diff only)"};
+  return {status,detail:detail[status]};
+}
 type Report = Awaited<ReturnType<typeof review>>;
 function markdown(report:Pick<Report,"gate"|"telemetry"|"evidence"|"notes">, input:ReviewInput, provider:Provider, config:Config, state:State,
   bytes:Record<string,{bytes:number;summarized:string[]}>, fullBytes:number) {
@@ -392,6 +401,7 @@ function markdown(report:Pick<Report,"gate"|"telemetry"|"evidence"|"notes">, inp
     "Blockers: "+g.blockers+" | Warnings: "+g.warnings+" | Open gaps: "+g.gaps.length+" | Resolved gaps: "+g.resolvedGaps.length,
     "### Decision reasoning",...g.reasons.map(r=>"- "+r),
     "## Findings",...g.findings.map(f=>`- **${f.severity}** [${f.agent}/${f.ruleId}] ${f.file}:${f.line} — ${f.message}\n  - Evidence: ${f.evidence}\n  - Fix: ${f.recommendation}`),
+    "Head fetch: "+report.evidence.headFetch.status+" ("+report.evidence.headFetch.detail+")",
     "## Mandatory evidence",...g.mandatory.map(m=>`- ${m.state==="VERIFIED"?"✅":m.state==="FAILED"?"❌":"⏳"} **${m.id}**: ${m.detail}`),
     "## Unresolved mandatory gaps",...(g.unresolvedMandatory.length?g.unresolvedMandatory.map(gapLine):["- none"]),
     "## Advisory gaps",...(g.advisoryGaps.length?g.advisoryGaps.map(gapLine):["- none"]),
@@ -417,7 +427,7 @@ async function integrityReport(input:ReviewInput, config:Config, policy:Policy, 
   await mkdir(dir,{recursive:true,mode:0o700});
   const gate=evaluate({input,policy,config,results:[],engineGaps:[],flags:{mock:options.provider.id==="mock"}});
   const report={id:input.id,revision:input.revision,runDir:dir,provider:options.provider.id,gate,agents:[] as AgentResult[],
-    evidence:{revision:input.revision,sources:[],rounds:[],attempted:{},contextBytes:0,approxContextTokens:0,budget:{}},
+    evidence:{revision:input.revision,headFetch:headFetch(input,options),sources:[],rounds:[],attempted:{},contextBytes:0,approxContextTokens:0,budget:{}},
     humanApproval:{required:approvalProfile(policy).minimumApprovals>0,profile:approvalProfile(policy).name,minimumApprovals:approvalProfile(policy).minimumApprovals,manualMergeOnly:true,aiMayApprove:false,aiMayMerge:false},
     telemetry:{calls:0,retries:0,evidenceRounds:0,inputTokens:0,outputTokens:0,knownCostUsd:0,usageComplete:true,budgetThresholdUsd:config.maxObservedCostUsd},
     notes:["Review not run: "+input.integrityError+". No model was called."]};

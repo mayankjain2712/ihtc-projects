@@ -6,10 +6,10 @@ import { loadPolicy } from "./policy.ts";
 import { gitReader, type Ledger } from "./collector.ts";
 try {
   const {values}=parseArgs({options:{input:{type:"string"},config:{type:"string"},policy:{type:"string"},mock:{type:"boolean"},live:{type:"boolean"},
-    out:{type:"string"},resume:{type:"boolean"},repo:{type:"string"},base:{type:"string"},"expected-revision":{type:"string"},head:{type:"string"},
+    out:{type:"string"},resume:{type:"boolean"},repo:{type:"string"},base:{type:"string"},"expected-revision":{type:"string"},head:{type:"string"},"head-status":{type:"string"},
     "evidence-cache":{type:"string"},help:{type:"boolean"}}});
   if(values.help){
-    console.log("npm run review -- --input <json> (--mock | --live) [--config <json>] [--policy <yaml>] [--repo <dir> --base <sha>] [--head <sha>] [--expected-revision <sha>] [--evidence-cache <json>] [--out <dir>] [--resume]");
+    console.log("npm run review -- --input <json> (--mock | --live) [--config <json>] [--policy <yaml>] [--repo <dir> --base <sha>] [--head <sha>] [--head-status fetched|failed|not-attempted] [--expected-revision <sha>] [--evidence-cache <json>] [--out <dir>] [--resume]");
   }else{
     if(!values.input || !!values.mock===!!values.live) throw Error("Provide --input and exactly one of --mock or --live");
     if(values.resume&&!values.out) throw Error("--resume requires --out");
@@ -24,6 +24,10 @@ try {
     if (values.head && !values.repo) throw Error("--head requires --repo and --base");
     const headOk=!!values.head && values.head===input.revision;
     if (values.head && !headOk) input.integrityError??="Head commit "+values.head+" does not match reviewed revision "+input.revision;
+    const hs=values["head-status"];
+    if (hs && !["fetched","failed","not-attempted"].includes(hs)) throw Error("Invalid --head-status");
+    // "fetched" must be backed by a usable head reader; anything else is a failure, never silently diff-only.
+    input.headStatus=hs==="failed"||(hs==="fetched"&&!headOk) ? "failed" : hs==="fetched" ? "fetched" : (headOk ? "fetched" : "not-attempted");
     const headReader=headOk&&values.repo?gitReader(values.repo,values.head!):undefined;
     let evidenceCache:Ledger|undefined;
     if (values["evidence-cache"]) {

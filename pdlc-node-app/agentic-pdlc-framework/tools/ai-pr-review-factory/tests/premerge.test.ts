@@ -206,3 +206,86 @@ test("failure: duplicate evidence gaps collapse into one and are retrieved only 
   assert.equal(Object.keys(report.evidence.attempted).length, 1);
   assert.ok(calls.length <= 8);
 });
+
+// ---- 5. Head fetch is never silent ---------------------------------------------------------------------
+
+const noAc = { ...input, checks: CHECKS };
+const md = async (r: { runDir: string }) => readFile(r.runDir + "/report.md", "utf8");
+
+test("head fetch failed + mandatory evidence needs head files: INCOMPLETE and reported", async () => {
+  const { report } = await go(() => ({}), {}, withTest(GOOD, { headStatus: "failed" }));
+  assert.equal(report.gate.status, "INCOMPLETE");
+  assert.match(report.gate.reasons.join(), /acceptance-test-mapping/);
+  assert.match(report.gate.mandatory.find(m => m.verifier === "acceptance-tests")!.detail, /Head commit files could not be fetched/);
+  assert.equal(report.evidence.headFetch.status, "failed");
+  assert.match(await md(report), /Head fetch: failed/);
+  // the identical input with a successful fetch is proven
+  const ok = await go(() => ({}), {}, withTest(GOOD, { headStatus: "fetched" }));
+  assert.equal(ok.report.gate.status, "PASS");
+  assert.equal(ok.report.evidence.headFetch.status, "fetched");
+});
+
+test("head fetch failed + only optional context lost: advisory warning, not INCOMPLETE", async () => {
+  const { report } = await go(() => ({}), {}, { ...noAc, headStatus: "failed" });
+  assert.equal(report.gate.status, "PASS_WITH_WARNINGS");
+  assert.equal(exitCode(report.gate.status), 0);
+  const gap = report.gate.advisoryGaps.find(g => /Head commit files could not be fetched/.test(g.text));
+  assert.ok(gap, "the failure is a visible advisory gap");
+  assert.equal(report.gate.unresolvedMandatory.length, 0);
+  assert.equal(report.evidence.headFetch.status, "failed");
+  assert.match(await md(report), /Head fetch: failed/);
+});
+
+test("head fetch not requested is reported as such and adds no warning", async () => {
+  const { report } = await go(() => ({}), {}, noAc);
+  assert.equal(report.evidence.headFetch.status, "not-attempted");
+  assert.equal(report.gate.status, "PASS");
+});
+
+test("the head fetch result reaches the CLI report, and an unusable 'fetched' claim counts as failed", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { writeFile } = await import("node:fs/promises");
+  const root = new URL("..", import.meta.url).pathname, work = await dir();
+  await writeFile(work + "/in.json", JSON.stringify(withTest(GOOD)));
+  const run = async (...flags: string[]) => {
+    const out = work + "/out-" + flags.join("").replace(/\W/g, "");
+    const r = spawnSync("node", ["src/cli.ts", "--input", work + "/in.json", "--mock", "--out", out, ...flags], { cwd: root, encoding: "utf8" });
+    return JSON.parse(await readFile(out + "/report.json", "utf8")).evidence.headFetch.status + "/" + r.status;
+  };
+  assert.match(await run("--head-status", "failed"), /^failed\//);
+  assert.match(await run("--head-status", "fetched"), /^failed\//, "fetched without a matching --head is a failure");
+  assert.match(await run(), /^not-attempted\//);
+  assert.notEqual(spawnSync("node", ["src/cli.ts", "--input", work + "/in.json", "--mock", "--head-status", "bogus"], { cwd: root }).status, 0);
+});
+
+test("the workflow records the head fetch outcome, warns on failure and shows it in the summary", async () => {
+  const wf = await readFile(new URL("../../../install/.github/workflows/ai-pr-review.yml", import.meta.url), "utf8");
+  assert.match(wf, /echo "status=failed" >> "\$GITHUB_OUTPUT"/);
+  assert.match(wf, /echo "status=fetched" >> "\$GITHUB_OUTPUT"/);
+  assert.match(wf, /::warning::Head commit objects could not be fetched/);
+  assert.match(wf, /--head-status "\$\{HEAD_STATUS:-not-attempted\}"/);
+  assert.match(wf, /Head fetch: \$\{report\.evidence\?\.headFetch\?\.status/);
+  assert.doesNotMatch(wf, /fetch [^\n]*\|\| true/, "a failed fetch is never swallowed");
+});
+
+// ---- 6. Budget exhaustion can never hide missing mandatory evidence --------------------------------------
+
+test("budget exhausted with mandatory evidence missing is INCOMPLETE, never PASS_WITH_WARNINGS", async () => {
+  const gaps = ["Missing route registration proof for HEAD.", "Missing Express query parser configuration proof."];
+  const missing = { ...input, requirements: AC + " needs a test", checks: CHECKS };
+  for (const maxCalls of [4, 6, 8, 14]) {
+    const { calls, report } = await go(c => ({ gaps: c.n <= 2 ? [gaps[c.n - 1]] : [] }), { config: { ...config, maxCalls } }, missing);
+    assert.ok(calls.length <= maxCalls);
+    assert.equal(report.gate.status, "INCOMPLETE", "maxCalls " + maxCalls);
+    assert.match(report.gate.reasons.join(), /acceptance-test-mapping/, "the missing mandatory evidence is named");
+  }
+  const cut = await go(c => ({ gaps: c.n <= 2 ? [gaps[c.n - 1]] : [] }), { config: { ...config, maxCalls: 8 } }, missing);
+  assert.ok(cut.report.gate.technicalGaps.some(g => /request limit/i.test(g.text)), "the budget cut is itself reported");
+});
+
+test("only budget cuts and advisory gaps (all mandatory evidence verified) may end as PASS_WITH_WARNINGS", async () => {
+  const gaps = ["Missing route registration proof for HEAD.", "Missing Express query parser configuration proof."];
+  const { report } = await go(c => ({ gaps: c.n <= 2 ? [gaps[c.n - 1]] : [] }), { config: { ...config, maxCalls: 8 } }, withTest(GOOD));
+  assert.ok(report.gate.mandatory.every(m => m.state === "VERIFIED"));
+  assert.equal(report.gate.status, "PASS_WITH_WARNINGS");
+});
