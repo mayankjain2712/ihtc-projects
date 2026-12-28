@@ -7,17 +7,24 @@ import type { LedgerGap } from "./gate.ts";
 
 export type ContextItem = { path: string; kind: string; reason: string; text: string; bytes: number; sha256: string; round: number };
 export type RoundLog = { round: number; agents: Agent[]; newSources: string[]; resolvedGaps: string[]; costUsd: number; stop?: string };
-export type Ledger = { revision: string; items: ContextItem[]; rounds: RoundLog[]; resolved: LedgerGap[]; attempted: Record<string, number>; costUsd: number; seen: Record<string, string[]> };
+export type Ledger = { revision: string; items: ContextItem[]; rounds: RoundLog[]; resolved: LedgerGap[]; attempted: Record<string, number>; costUsd: number; seen: Record<string, string[]>; key?: string; digest?: string };
 
 /** Read-only view of the trusted base commit. Implementations must never write or execute. */
 export interface RepoReader {
   read(path: string): string | null;
   list(): string[];
   grep(term: string, dirs: string[]): string[];
+  /** The commit this reader is bound to, when it has one. */
+  readonly rev?: string;
 }
 
-export const newLedger = (revision: string): Ledger => ({ revision, items: [], rounds: [], resolved: [], attempted: {}, costUsd: 0, seen: {} });
+export const newLedger = (revision: string, key?: string): Ledger => ({ revision, key, items: [], rounds: [], resolved: [], attempted: {}, costUsd: 0, seen: {} });
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+/** Identity of a cacheable ledger: the head, the base commit read and the policy in force. */
+export const ledgerKey = (revision: string, base: string | undefined, policy: unknown) => sha(JSON.stringify({ revision, base: base ?? null, policy }));
+/** A cache is reused only when it carries this key and its items are exactly what was written. */
+export const sealLedger = (l: Ledger): Ledger => ({ ...l, digest: sha(JSON.stringify(l.items)) });
+export const cacheUsable = (l: Ledger | undefined, key: string): l is Ledger => !!l && l.key === key && !!l.digest && l.digest === sha(JSON.stringify(l.items));
 const safePath = (p: string) => !!p && !p.startsWith("/") && !p.includes("\0") && !p.split("/").includes("..");
 
 export function gitReader(repo: string, rev: string, maxFileBytes = 200_000): RepoReader {
@@ -26,6 +33,7 @@ export function gitReader(repo: string, rev: string, maxFileBytes = 200_000): Re
     execFileSync("git", ["--no-replace-objects", "-C", repo, ...args], { encoding: "utf8", maxBuffer: max, stdio: ["ignore", "pipe", "ignore"] });
   let files: string[] | undefined;
   return {
+    rev,
     list: () => files ??= git(["ls-tree", "-r", "-z", rev], 16_000_000).split("\0").filter(e => e.startsWith("100644 ")).map(e => e.slice(e.indexOf("\t") + 1)),
     read(path) {
       if (!safePath(path)) return null;

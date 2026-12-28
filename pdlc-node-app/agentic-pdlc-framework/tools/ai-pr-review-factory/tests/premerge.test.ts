@@ -210,7 +210,7 @@ test("head fetch failed + mandatory evidence needs head files: INCOMPLETE and re
   assert.equal(report.evidence.headFetch.status, "failed");
   assert.match(await md(report), /Head fetch: failed/);
   // the identical input with a successful fetch is proven
-  const ok = await go(() => ({}), {}, withTest(GOOD, { headStatus: "fetched", headTests: [{ file: "tests/a.test.js", text: GOOD }] }));
+  const ok = await go(() => ({}), { headReader: memoryReader({ "tests/a.test.js": GOOD }) }, withTest(GOOD, { headStatus: "fetched" }));
   assert.equal(ok.report.gate.status, "PASS");
   assert.equal(ok.report.evidence.headFetch.status, "fetched");
 });

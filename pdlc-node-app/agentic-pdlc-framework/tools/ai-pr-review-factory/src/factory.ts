@@ -6,8 +6,8 @@ import { buildPackets } from "./context.ts";
 import { validate, parseFindings, inspectFindings, type Correction } from "./validation.ts";
 import { DEFAULT_POLICY, approvalProfile, loadPolicy, type Policy } from "./policy.ts";
 import { evaluate, exitCode, type GateFlags } from "./gate.ts";
-import { dedupeGaps, rawGaps, classifyAll, verifyMandatory } from "./gaps.ts";
-import { CONTEXT_HEADER, collectContext, readHeadTests, itemsFor, kindsForGap, newLedger, renderItem, retrieveForGap, type ContextItem, type Ledger, type RepoReader } from "./collector.ts";
+import { dedupeGaps, gapKey, rawGaps, similar, stripAgent, tokens, classifyAll, verifyMandatory } from "./gaps.ts";
+import { CONTEXT_HEADER, cacheUsable, collectContext, ledgerKey, sealLedger, readHeadTests, itemsFor, kindsForGap, newLedger, renderItem, retrieveForGap, type ContextItem, type Ledger, type RepoReader } from "./collector.ts";
 import { ProviderRejected, backoffMs, isUnbilled, realSleep, type Sleep } from "./reliability.ts";
 export { exitCode };
 
@@ -125,7 +125,7 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
   const config:Config={...baseConfig,requiredChecks:policy.gate.requiredChecks};
   const sleep=options.sleep ?? realSleep;
   // Head files are untrusted, read-only data: scanned as text for test proof and context, never executed.
-  if (options.headReader) input={...input,headTests:readHeadTests(input,policy,options.headReader)};
+  input={...input,headTests:options.headReader ? readHeadTests(input,policy,options.headReader) : undefined};
   if (input.integrityError) return integrityReport(input,config,policy,options);
   validate(input,config);
   const provider=options.provider;
@@ -135,8 +135,9 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
   const contract=await read(new URL("../skills/review-contract.md",import.meta.url)) + format;
   const prompts=Object.fromEntries(await Promise.all(config.agents.map(async a=>[a,await read(new URL("../agents/"+a+".md",import.meta.url))+"\n"+contract])));
   const {packets,bytes,fullBytes,plannedBytes,baselineBytes}=buildPackets(input,config,!!provider.compact);
-  const ledger=newLedger(input.revision);
-  if (options.evidenceCache?.revision===input.revision) ledger.items.push(...options.evidenceCache.items.filter(i=>i.round===0));
+  const cacheKey=ledgerKey(input.revision,options.reader?.rev ?? input.ci?.base,policy);
+  const ledger=newLedger(input.revision,cacheKey);
+  if (cacheUsable(options.evidenceCache,cacheKey)) ledger.items.push(...options.evidenceCache.items.filter(i=>i.round===0));
   const initial=options.reader ? collectContext(input,policy,options.reader,ledger,options.headReader).filter(i=>i.round===0) : [];
   const routed=(agent:Agent)=>itemsFor(initial,agent,policy);
   const context=[...packets].map(([agent,p])=>[agent,p.context,initial.map(i=>i.sha256)]);
@@ -324,6 +325,10 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
           if (rerun.status==="COMPLETE") {
             const kept=new Map(prior.findings.concat(rerun.findings).map(f=>[JSON.stringify([f.file,f.line,f.ruleId,f.severity]),f]));
             rerun.findings=[...kept.values()];
+            // A re-run answers only the gaps it was shown evidence for. Every other earlier gap stays reported.
+            const asked=mine.map(f=>f.gap);
+            const carried=prior.gaps.filter(g=>!asked.some(a=>gapKey(stripAgent(g))===a.key||similar(tokens(stripAgent(g)),tokens(a.text))));
+            rerun.gaps=[...new Set([...rerun.gaps,...carried])];
             rerun.attempts=[...(prior.attempts??[]),...rerun.attempts!];
             rerun.usage=prior.usage&&rerun.usage?{inputTokens:prior.usage.inputTokens+rerun.usage.inputTokens,outputTokens:prior.usage.outputTokens+rerun.usage.outputTokens,costUsd:prior.usage.costUsd+rerun.usage.costUsd}:null;
             state.results[index]=rerun;
