@@ -23,7 +23,7 @@ const safePath = (p: string) => !!p && !p.startsWith("/") && !p.includes("\0") &
 export function gitReader(repo: string, rev: string, maxFileBytes = 200_000): RepoReader {
   if (!/^[a-f0-9]{40}$/.test(rev)) throw Error("Context reader needs a full commit SHA");
   const git = (args: string[], max = maxFileBytes) =>
-    execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: max, stdio: ["ignore", "pipe", "ignore"] });
+    execFileSync("git", ["--no-replace-objects", "-C", repo, ...args], { encoding: "utf8", maxBuffer: max, stdio: ["ignore", "pipe", "ignore"] });
   let files: string[] | undefined;
   return {
     list: () => files ??= git(["ls-tree", "-r", "-z", rev], 16_000_000).split("\0").filter(e => e.startsWith("100644 ")).map(e => e.slice(e.indexOf("\t") + 1)),
