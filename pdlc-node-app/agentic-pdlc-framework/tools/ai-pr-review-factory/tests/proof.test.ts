@@ -58,3 +58,30 @@ test("a callback-like word in a title or option value does not hide later skip o
   assert.equal(proveCriterion(file(t("maps a => b")), AC1).verified, false);
   assert.equal(proveCriterion(file(t("plain").replace("skip: true", "skip: false")), AC1).verified, true);
 });
+
+test("header options are read by a lexer: functions, quoted keys, computed keys, spreads and variables", () => {
+  const t = (opts: string) => file(`test('${AC1}', ${opts}, () => {\n  assert.ok(x)\n})\n`);
+  const proven = (opts: string) => proveCriterion(t(opts), AC1).verified;
+  // the two outstanding defects
+  assert.equal(proven("{ onX: () => 1, skip: true }"), false, "function expression before skip");
+  assert.equal(proven("{ onX: function () { return 1 }, todo: true }"), false, "function keyword before todo");
+  assert.equal(proven("{ 'skip': true }"), false, "single-quoted key");
+  assert.equal(proven('{ "todo": "later" }'), false, "double-quoted key with a reason");
+  assert.equal(proven("{ ['skip']: true }"), false, "computed string key");
+  // ambiguity is never proof
+  assert.equal(proven("{ ...shared }"), false, "spread");
+  assert.equal(proven("{ [flag]: true }"), false, "computed key");
+  assert.equal(proven("{ skip: process.env.CI }"), false, "dynamic value");
+  assert.equal(proven("{ skip }"), false, "shorthand");
+  assert.equal(proven("opts"), false, "options passed by variable");
+  // clear, enabled headers still prove
+  assert.equal(proven("{ onX: () => 1, skip: false }"), true);
+  assert.equal(proven("{ 'skip': false, timeout: 5 }"), true);
+  assert.equal(proven("{ name: 'skip: true', note: \"todo: x\" }"), true, "skip text inside strings is not an option");
+  assert.equal(proven("{ timeout: `a${1}b` }"), true);
+  assert.equal(proven("5000"), true, "a numeric timeout");
+  assert.equal(proveCriterion(file(`test('${AC1}', async (t) => {\n  assert.ok(x)\n})\n`), AC1).verified, true);
+  assert.equal(proveCriterion(file(`test('${AC1}', function () {\n  assert.ok(x)\n})\n`), AC1).verified, true);
+  assert.equal(proveCriterion(file(`it.skip('${AC1}', () => {\n  assert.ok(x)\n})\n`), AC1).verified, false);
+  assert.equal(proveCriterion(file(`test('${AC1}', { skip: true,\n`), AC1).verified, false, "unterminated header");
+});

@@ -1,10 +1,12 @@
 // Static proof that a test really covers an acceptance criterion. Test text is untrusted data:
 // it is only scanned, never executed. Execution evidence comes from the CI check for the head SHA.
+import { headerOptionsSkipped } from "./header.ts";
 export type SourceFile = { file: string; text: string };
 export type Proof = { verified: boolean; reason: string };
 
 const HEADER = /^\s*(?:x?(?:it|test|describe)|(?:it|test|describe)\.\w+)\s*\(/;
-const SKIPPED = /^\s*(?:x(?:it|test|describe)\b|(?:it|test|describe)\.(?:skip|todo)\b)|\{[^}]*\b(?:skip|todo)\s*:(?!\s*false\b)/;
+/** Skipped by name (`xit`, `it.skip`); skip options inside the call are read by the header lexer. */
+const SKIPPED_NAME = /^\s*(?:x(?:it|test|describe)\b|(?:it|test|describe)\.(?:skip|todo)\b)/;
 /** A suite registers no test case itself: a describe without test children proves nothing. */
 const SUITE = /^\s*(?:x?describe\b|describe\.\w+)/;
 const RUNTIME_SKIP = /\bt\.(?:skip|todo)\s*\(/;
@@ -32,8 +34,7 @@ function blocks(rows: string[]): Block[] {
   });
 }
 
-/** The call head up to the test callback, however many lines the options span: test('x', {\n skip: true }, () => ...). */
-const head = (rows: string[], b: Block) => stripStrings(rows.slice(b.start, b.end).join("\n")).split(/=>|\bfunction\b/)[0];
+const blockSkipped = (rows: string[], b: Block) => SKIPPED_NAME.test(rows[b.start]) || headerOptionsSkipped(rows.slice(b.start, b.end).join("\n"));
 const norm = (l: string) => stripComments(l).trim();
 
 /** `added` holds the normalized lines this PR added; the id must be on one of them, inside the same enabled test. */
@@ -46,7 +47,7 @@ function leafResults(file: string, text: string, id: string, added?: Set<string>
     const at = [...chain.map(b => [b.start, b.header] as const), ...body.map((l, i) => [leaf.start + i, l] as const)].filter(([, l]) => names(l, id));
     // Head files have exact positions: the added line must be at that line number, not merely have the same text.
     const bound = !added || at.some(([i, l]) => added.has(file + "\0" + (byLine ? i + 1 : l.trim())));
-    return { skipped: chain.some(b => SKIPPED.test(head(rows, b))) || RUNTIME_SKIP.test(stripStrings(body.join("\n"))),
+    return { skipped: chain.some(b => blockSkipped(rows, b)) || RUNTIME_SKIP.test(stripStrings(body.join("\n"))),
       mentions: at.length > 0 && bound, asserts: ASSERTION.test(stripStrings(body.join("\n"))) };
   });
 }

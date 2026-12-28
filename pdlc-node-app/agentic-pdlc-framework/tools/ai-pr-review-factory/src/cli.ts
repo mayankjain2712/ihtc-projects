@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { review, exitCode } from "./factory.ts";
 import { OpenRouterProvider, MockProvider } from "./provider.ts";
 import { loadPolicy } from "./policy.ts";
-import { gitReader, type Ledger } from "./collector.ts";
+import { gitReader, sealLedger, type Ledger } from "./collector.ts";
 try {
   const {values}=parseArgs({options:{input:{type:"string"},config:{type:"string"},policy:{type:"string"},mock:{type:"boolean"},live:{type:"boolean"},
     out:{type:"string"},resume:{type:"boolean"},repo:{type:"string"},base:{type:"string"},"expected-revision":{type:"string"},head:{type:"string"},"head-status":{type:"string"},
@@ -36,7 +36,7 @@ try {
     const report=await review(input,{provider:values.live?new OpenRouterProvider():new MockProvider(),config,policy,reader,headReader,evidenceCache,runDir:values.out,resume:values.resume});
     if (values["evidence-cache"]) {
       const state=JSON.parse(await readFile(report.runDir+"/checkpoint.json","utf8"));
-      if (state.ledger) await writeFile(values["evidence-cache"],JSON.stringify(state.ledger),{mode:0o600});
+      if (state.ledger) await writeFile(values["evidence-cache"],JSON.stringify(sealLedger(state.ledger)),{mode:0o600});
     }
     const g=report.gate;
     console.log(JSON.stringify({qualityGate:g.status,reasons:g.reasons,blockers:g.blockers,warnings:g.warnings,
