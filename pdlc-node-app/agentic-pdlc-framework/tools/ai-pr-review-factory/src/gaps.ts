@@ -132,7 +132,7 @@ function verifyCriteria(input: ReviewInput, policy: Policy, _extraTestText: stri
     !(input.expectedRevision && input.expectedRevision !== input.revision);
   const files = testSources(input, policy);
   const test = new RegExp(rule.testPathPattern);
-  const added = addedLines(input.diff).filter(l => test.test(l.file)).map(l => l.text);
+  const added = addedLines(input.diff).filter(l => test.test(l.file)).map(l => ({ file: l.file, text: l.text }));
   const criteria = ids.map(id => {
     if (!rule.requireTestEvidence) return { id, verified: true };
     // Policy: the id must be on an added test line, inside the same enabled test block that asserts.
