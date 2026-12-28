@@ -17,6 +17,8 @@ jobs:
     name: PDLC live AI review
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      PDLC_APP_DIR: 'pdlc-node-app/'
     defaults:
       run:
         working-directory: pdlc-node-app/agentic-pdlc-framework/tools/ai-pr-review-factory
@@ -65,20 +67,20 @@ jobs:
           const config = JSON.parse(readFileSync(file, 'utf8'))
           if (Object.hasOwn(config, 'timeoutMs')) {
             const timeout = process.env.OPENROUTER_TIMEOUT_MS?.trim()
-            if (!timeout || !/^[1-9]\d*$/.test(timeout) || Number(timeout) > 2 ** 31 - 1) {
+            if (timeout && (!/^[1-9]\d*$/.test(timeout) || Number(timeout) > 2 ** 31 - 1)) {
               throw Error('Invalid OPENROUTER_TIMEOUT_MS')
             }
-            config.timeoutMs = Number(timeout)
+            if (timeout) config.timeoutMs = Number(timeout)
           }
           if (Object.hasOwn(config, 'maxOutputTokens')) {
             const limit = process.env.OPENROUTER_MAX_TOKENS?.trim()
-            if (!limit || !/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit))) {
-              throw Error('Set OPENROUTER_MAX_TOKENS to a positive integer')
+            if (limit && (!/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit)))) {
+              throw Error('OPENROUTER_MAX_TOKENS must be a positive integer')
             }
-            config.maxOutputTokens = Number(limit)
+            if (limit) config.maxOutputTokens = Number(limit)
           }
           // Dependency changes add large lockfile diffs. Review them in full.
-          config.maxInputBytes = Math.max(config.maxInputBytes, 120000)
+          config.maxInputBytes = Math.max(Number.isFinite(config.maxInputBytes) ? config.maxInputBytes : 0, 120000)
           writeFileSync(file, JSON.stringify(config))
           JS
       - name: Run review and record verdict
