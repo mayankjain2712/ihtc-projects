@@ -1,11 +1,13 @@
 // Generates the GitHub ruleset that makes the quality gate and human approval mandatory.
 // It only prints or writes JSON. Applying it to GitHub is a human decision (see docs/quality-gate.md).
 import { readFileSync, writeFileSync } from 'node:fs'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolvePolicy, loadPolicy, approvalProfile } from '../tools/ai-pr-review-factory/src/policy.ts'
 
 export function buildRuleset(policy = resolvePolicy({}), profile) {
   const h = policy.humanApproval, a = approvalProfile(policy, profile)
+  if (h.integrationId !== 15368 || !h.requiredStatusChecks.includes('PDLC live AI review'))
+    throw Error('Missing required GitHub Actions check: PDLC live AI review')
   return {
     name: 'PDLC human approval',
     target: 'branch',
@@ -33,9 +35,12 @@ export function buildRuleset(policy = resolvePolicy({}), profile) {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2)
   const at = args.indexOf('--profile')
-  const profile = at < 0 ? undefined : args.splice(at, 2)[1]?.toUpperCase()
-  const [flag, out = new URL(profile && profile !== 'PRODUCTION' ? `config/human-review.${profile.toLowerCase()}.ruleset.json` : 'config/human-review.ruleset.json', import.meta.url).pathname] = args
-  const text = JSON.stringify(buildRuleset(await loadPolicy(), profile), null, 2) + '\n'
+  const policy = await loadPolicy(fileURLToPath(new URL('../tools/ai-pr-review-factory/policy.yaml', import.meta.url)))
+  const profile = at < 0 ? policy.humanApproval.profile : args.splice(at, 2)[1]?.toUpperCase()
+  if (!profile || args.includes('--profile')) throw Error('Expected one approval profile')
+  const text = JSON.stringify(buildRuleset(policy, profile), null, 2) + '\n'
+  const suffix = profile === 'PRODUCTION' ? '' : '.' + profile.toLowerCase()
+  const [flag, out = fileURLToPath(new URL(`config/human-review${suffix}.ruleset.json`, import.meta.url))] = args
   if (flag === '--write') { writeFileSync(out, text); console.log('Wrote', out) }
   else if (flag === '--check') {
     if (readFileSync(out, 'utf8') !== text) { console.error('Ruleset is out of date. Run: node generate-ruleset.mjs --write'); process.exit(1) }

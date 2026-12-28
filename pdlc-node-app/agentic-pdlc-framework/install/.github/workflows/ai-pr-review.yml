@@ -27,27 +27,28 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
-      - name: Detect base branch runtime
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Require the trusted base quality gate
         id: runtime
         working-directory: .
         run: |
           tool=__APP_DIR__agentic-pdlc-framework/tools/ai-pr-review-factory/src
-          if [[ -f "$tool/github-mcp.mjs" && -f "$tool/cli.ts" && -f "$tool/ci-checks.mjs" ]]; then
-            echo "trusted=true" >> "$GITHUB_OUTPUT"
-          fi
-          # Quality-gate runtime (policy, context collector, evidence loop) exists on the base branch.
-          if [[ -f "$tool/gate.ts" && -f "$tool/collector.ts" && -f "$tool/../policy.yaml" ]]; then
-            echo "quality=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Bootstrap first PR with mock review only
-        if: steps.runtime.outputs.trusted != 'true'
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
+          for file in github-mcp.mjs cli.ts ci-checks.mjs gate.ts collector.ts policy.ts ../policy.yaml; do
+            [[ -s "$tool/$file" ]] || { echo "::error::Missing base runtime file $file"; exit 2; }
+          done
+          cd "$tool/.."
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs'
+          import { parseYaml } from './src/yaml-lite.ts'
+          import { resolvePolicy } from './src/policy.ts'
+          const policy = parseYaml(readFileSync('policy.yaml', 'utf8'))
+          const { gate, acceptanceCriteria } = resolvePolicy(policy)
+          if (policy.version !== 1 || !gate.requireCiEvidence || !acceptanceCriteria.requireTestEvidence ||
+              !['tests','lint','sast'].every(check => gate.requiredChecks.includes(check))) process.exit(2)
+          JS
+          echo "trusted=true" >> "$GITHUB_OUTPUT"
       - name: Read PR through GitHub MCP
         env:
           GITHUB_PERSONAL_ACCESS_TOKEN: ${{ github.token }}
@@ -55,7 +56,7 @@ jobs:
       # Head objects are fetched as inert git data. Nothing from the head is checked out, installed or run.
       - name: Fetch head commit objects (read-only data)
         id: head
-        if: steps.runtime.outputs.quality == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        if: steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
@@ -75,40 +76,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CI_JOB_NAMES: ${{ vars.PDLC_CI_JOB_NAMES }}
         run: node src/ci-checks.mjs
-      # Older base revisions read limits only from factory.config.json.
-      - name: Apply environment limits to legacy review runtimes
-        if: steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
-        env:
-          OPENROUTER_TIMEOUT_MS: ${{ vars.OPENROUTER_TIMEOUT_MS }}
-          OPENROUTER_MAX_TOKENS: ${{ vars.OPENROUTER_MAX_TOKENS }}
-        run: |
-          node --input-type=module <<'JS'
-          import { readFileSync, writeFileSync } from 'node:fs'
-          const file = 'factory.config.json'
-          const config = JSON.parse(readFileSync(file, 'utf8'))
-          if (Object.hasOwn(config, 'timeoutMs')) {
-            const timeout = process.env.OPENROUTER_TIMEOUT_MS?.trim()
-            if (timeout && (!/^[1-9]\d*$/.test(timeout) || Number(timeout) > 2 ** 31 - 1)) {
-              throw Error('Invalid OPENROUTER_TIMEOUT_MS')
-            }
-            if (timeout) config.timeoutMs = Number(timeout)
-          }
-          if (Object.hasOwn(config, 'maxOutputTokens')) {
-            const limit = process.env.OPENROUTER_MAX_TOKENS?.trim()
-            if (limit && (!/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit)))) {
-              throw Error('OPENROUTER_MAX_TOKENS must be a positive integer')
-            }
-            if (limit) config.maxOutputTokens = Number(limit)
-          }
-          // Dependency changes add large lockfile diffs. Review them in full.
-          config.maxInputBytes = Math.max(Number.isFinite(config.maxInputBytes) ? config.maxInputBytes : 0, 120000)
-          writeFileSync(file, JSON.stringify(config))
-          JS
       - name: Run review and record verdict
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          QUALITY: ${{ steps.runtime.outputs.quality }}
           HEAD_FETCHED: ${{ steps.head.outputs.fetched }}
           HEAD_STATUS: ${{ steps.head.outputs.status }}
           LIVE: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
@@ -119,26 +90,33 @@ jobs:
           OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL == 'auto' && 'openrouter/auto' || vars.OPENROUTER_MODEL }}
         run: |
           mode=mock
-          if [[ "$LIVE" == true ]]; then mode=live; fi
-          extra=()
-          # Trusted base policy, read-only base-commit context and revision binding.
-          if [[ "$QUALITY" == true ]]; then
-            extra=(--policy policy.yaml --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --expected-revision "$EXPECTED_HEAD")
+          extra=(--policy policy.yaml --expected-revision "$EXPECTED_HEAD")
+          if [[ "$LIVE" == true ]]; then
+            mode=live
+            extra+=(--repo "$GITHUB_WORKSPACE" --base "$BASE_SHA")
             if [[ "$HEAD_FETCHED" == true ]]; then extra+=(--head "$EXPECTED_HEAD"); fi
             extra+=(--head-status "${HEAD_STATUS:-not-attempted}")
           fi
-          node src/cli.ts --input "$RUNNER_TEMP/input.json" "--$mode" --out runs/review "${extra[@]}" || test -s runs/review/report.json
+          [[ ! -e runs/review ]] || exit 2
+          export CLI_EXIT=0
+          node src/cli.ts --input "$RUNNER_TEMP/input.json" "--$mode" --out runs/review "${extra[@]}" || CLI_EXIT=$?
           test -s runs/review/report.json || exit 2
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs'
           import report from './runs/review/report.json' with { type: 'json' }
           const { status, blockers, warnings, gaps } = report.gate
-          const why = (report.gate.reasons ?? []).map(r => `- ${r}`).join('\n')
           appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-            `## PR review (${report.provider}) — ${status}\n\n${blockers} blockers, ${warnings} warnings, ${gaps.length} open gaps. See the report artifact. This is not approval.\n\n${why}\n\nHead fetch: ${report.evidence?.headFetch?.status ?? 'unknown'} (${report.evidence?.headFetch?.detail ?? 'not reported'})\n`)
+            `## PR review (${report.provider}) — ${status}\n\n${blockers} blockers, ${warnings} warnings, ${gaps.length} open gaps. See the report artifact. This is not approval.\n\nHead fetch: ${report.evidence?.headFetch?.status ?? 'unknown'} (${report.evidence?.headFetch?.detail ?? 'not reported'})\n`)
           const ok = status === 'PASS' || status === 'PASS_WITH_WARNINGS'
-          const eligible = report.provider === 'openrouter' && ok &&
-            report.revision === process.env.EXPECTED_HEAD && report.agents.every(a => a.status === 'COMPLETE')
+          const { LIVE, CLI_EXIT, EXPECTED_HEAD, BASE_SHA } = process.env
+          const { mandatory, unresolvedMandatory } = report.gate
+          const agents = ['code','security','architecture','testing','requirements','performance']
+          const eligible = LIVE === 'true' && CLI_EXIT === '0' && report.provider === 'openrouter' && ok &&
+            report.revision === EXPECTED_HEAD && report.ci?.revision === EXPECTED_HEAD && report.ci.base === BASE_SHA &&
+            blockers === 0 && unresolvedMandatory?.length === 0 && mandatory?.every(m => m.state === 'VERIFIED') &&
+            ['ci-checks','coverage','revision','acceptance-tests'].every(v => mandatory.some(m => m.verifier === v)) &&
+            report.agents?.length === agents.length && agents.every(name =>
+              report.agents.some(a => a.agent === name && a.status === 'COMPLETE'))
           const approvals = report.humanApproval?.minimumApprovals ?? 1
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, eligible
             ? (approvals > 0 ? '\nAwaiting independent human review. No automatic merge.\n' : '\nManual merge only (DEMO profile: no approval count). No automatic merge.\n')

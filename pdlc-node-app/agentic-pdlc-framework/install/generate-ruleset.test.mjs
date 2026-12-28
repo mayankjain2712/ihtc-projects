@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { cpSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import { dir } from '../tools/ai-pr-review-factory/tests/helpers.ts'
 import { buildRuleset } from './generate-ruleset.mjs'
 import { gaps } from './check-approvals.mjs'
 import { resolvePolicy } from '../tools/ai-pr-review-factory/src/policy.ts'
@@ -56,4 +59,23 @@ test('a policy cannot weaken PRODUCTION, drop the gate check or enable AI merge'
   assert.throws(() => resolvePolicy({ humanApproval: { requiredStatusChecks: [] } }), /quality gate/)
   assert.throws(() => resolvePolicy({ humanApproval: { aiMayMerge: true } }), /manual only/)
   assert.throws(() => resolvePolicy({ humanApproval: { profile: 'NOPE' } }), /unknown profile/)
+})
+
+test('a policy-selected DEMO write leaves the production artifact unchanged', async () => {
+  const cwd = await dir()
+  const tool = 'tools/ai-pr-review-factory'
+  for (const path of ['install/generate-ruleset.mjs','install/config',tool+'/src',tool+'/policy.yaml'])
+    cpSync(new URL('../'+path, import.meta.url), join(cwd,path), { recursive:true })
+  const policy = join(cwd,tool,'policy.yaml')
+  writeFileSync(policy,readFileSync(policy,'utf8').replace('profile: PRODUCTION','profile: DEMO'))
+  const run = (...args) => execFileSync(process.execPath,['install/generate-ruleset.mjs',...args],{cwd,stdio:'pipe'})
+  run('--write')
+  assert.equal(readFileSync(join(cwd,'install/config/human-review.ruleset.json'),'utf8'),file('config/human-review.ruleset.json'))
+  run('--check')
+  assert.throws(() => run('--write','--profile'))
+})
+
+test('the generated ruleset cannot omit or reassign the mandatory Actions check', () => {
+  for (const humanApproval of [{requiredStatusChecks:['Extra gate']},{integrationId:1}])
+    assert.throws(() => buildRuleset(resolvePolicy({ humanApproval })), /PDLC live AI review/)
 })
