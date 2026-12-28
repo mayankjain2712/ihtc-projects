@@ -9,7 +9,9 @@ export const noSleep = async () => {};
 export const CHECKS = { tests: "PASS", lint: "PASS", sast: "PASS" } as const;
 export const LINE = "export const route = 2";
 export const diff = "diff --git a/src/task-routes.js b/src/task-routes.js\n--- a/src/task-routes.js\n+++ b/src/task-routes.js\n@@ -1 +1,2 @@\n import { x } from './tasks.js'\n+" + LINE + "\n";
-export const input: ReviewInput = { id: "PR-9", revision: "abc123", diff, checks: CHECKS, requirements: "Plain requirements" };
+/** CI evidence as the trusted GitHub CI reader produces it, bound to one revision. */
+export const ciFor = (revision: string) => ({ revision, base: "b", ids: { tests: 11, lint: 12, sast: 13 }, coverage: { include: "src/**", exclude: null, lines: 95, branches: 90, functions: 95 } });
+export const input: ReviewInput = { id: "PR-9", revision: "abc123", diff, checks: CHECKS, ci: ciFor("abc123"), requirements: "Plain requirements" };
 export const files = {
   "src/task-routes.js": "import { x } from './tasks.js'\n",
   "src/tasks.js": "export const x = 1\n",

@@ -5,6 +5,9 @@ version: 1
 gate:
   requiredChecks: [tests, lint, sast]
   coverage: {lines: 90, branches: 85, functions: 90}
+  # CI results must come from the trusted GitHub CI reader (ids and revision bound to the head).
+  # Bare check states supplied by a caller are never enough for a PASS.
+  requireCiEvidence: true
   # A finding is a critical security violation when it is a BLOCKER from one of
   # these agents, or carries one of these rule ids from any agent.
   criticalSecurity:

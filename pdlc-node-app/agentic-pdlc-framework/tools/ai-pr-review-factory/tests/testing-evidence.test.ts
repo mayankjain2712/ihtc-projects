@@ -9,7 +9,7 @@ import type {Provider, ReviewInput} from "../src/types.ts";
 
 const input: ReviewInput = {
   id:"fixture", revision:"a1", requirements:"Test both branches",
-  checks:{lint:"PASS",tests:"PASS",sast:"PASS"},
+  checks:{lint:"PASS",tests:"PASS",sast:"PASS"},ci:{revision:"a1",base:"b",ids:{tests:11,lint:12,sast:13},coverage:{include:"src/**",exclude:null,lines:95,branches:90,functions:95}},
   diff:"--- a/check.ts\n+++ b/check.ts\n@@ -8,2 +8,3 @@\n unchanged\n-old\n+validate(x);\n+save(x);"
 };
 const good={ref:1,ruleId:"VALIDATE",severity:"WARNING",message:"Missing invalid input test",

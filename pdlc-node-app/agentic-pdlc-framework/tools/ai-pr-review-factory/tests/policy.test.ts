@@ -32,3 +32,15 @@ test("overrides merge deeply and leave other defaults intact", () => {
   assert.equal(p.gate.coverage.statements, 95);
   assert.equal(p.gate.coverage.branches, DEFAULT_POLICY.gate.coverage.branches);
 });
+
+test("policy validation is type-strict: blanks, truthy strings and inherited names cannot weaken it", () => {
+  assert.throws(() => resolvePolicy({ gate: { coverage: { lines: null } } }), /coverage/);
+  assert.throws(() => resolvePolicy({ acceptanceCriteria: { requireTestEvidence: null } }), /booleans/);
+  assert.throws(() => resolvePolicy({ gate: { requireCiEvidence: "yes" } }), /requireCiEvidence/);
+  assert.throws(() => resolvePolicy({ evidence: { maxCostUsd: null } }), /maxCostUsd/);
+  assert.throws(() => resolvePolicy({ humanApproval: { profiles: { PRODUCTION: { requireCodeOwners: "yes" } } } }), /PRODUCTION|profiles/);
+  assert.throws(() => resolvePolicy({ humanApproval: { profile: "constructor" } }), /unknown profile/);
+  assert.throws(() => resolvePolicy(JSON.parse('{"__proto__": {"polluted": true}}')), /forbidden key/);
+  assert.throws(() => resolvePolicy({ mandatoryEvidence: [{ id: "x", verifier: "ci-checks", description: "d", match: "x" }] }), /must include/);
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+});

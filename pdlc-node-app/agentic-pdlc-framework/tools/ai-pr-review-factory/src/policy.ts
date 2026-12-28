@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { parseYaml } from "./yaml-lite.ts";
 import type { Agent } from "./types.ts";
 
@@ -9,7 +10,7 @@ export type MandatoryItem = { id: string; verifier: Verifier; description: strin
 export type Policy = {
   version: number;
   gate: { requiredChecks: string[]; coverage: { lines: number; branches: number; functions: number };
-    criticalSecurity: { agents: Agent[]; ruleIds: string[] } };
+    criticalSecurity: { agents: Agent[]; ruleIds: string[] }; requireCiEvidence: boolean };
   acceptanceCriteria: { idPattern: string; requireTestEvidence: boolean; testPathPattern: string; requireCriteria: boolean };
   mandatoryEvidence: MandatoryItem[];
   gapClasses: { technical: string[]; informational: string[] };
@@ -27,7 +28,7 @@ const AGENTS: Agent[] = ["code", "security", "architecture", "testing", "require
 export const DEFAULT_POLICY: Policy = {
   version: 1,
   gate: { requiredChecks: ["tests", "lint", "sast"], coverage: { lines: 90, branches: 85, functions: 90 },
-    criticalSecurity: { agents: ["security"], ruleIds: ["HARDCODED_SECRET", "SQL_INJECTION", "COMMAND_INJECTION", "AUTH_BYPASS"] } },
+    criticalSecurity: { agents: ["security"], ruleIds: ["HARDCODED_SECRET", "SQL_INJECTION", "COMMAND_INJECTION", "AUTH_BYPASS"] }, requireCiEvidence: true },
   acceptanceCriteria: { idPattern: "\\b[A-Z][A-Z0-9]*-\\d+-AC-\\d+\\b", requireTestEvidence: true,
     testPathPattern: "(^|/)(tests?|__tests__)/", requireCriteria: false },
   mandatoryEvidence: [
@@ -71,12 +72,16 @@ export const DEFAULT_POLICY: Policy = {
 };
 
 type Plain = Record<string, unknown>;
+const UNSAFE = new Set(["__proto__", "constructor", "prototype"]);
 const isPlain = (x: unknown): x is Plain => !!x && typeof x === "object" && !Array.isArray(x);
 
 function merge(base: unknown, over: unknown): unknown {
   if (!isPlain(base) || !isPlain(over)) return over === undefined ? base : over;
   const out: Plain = { ...base };
-  for (const key of Object.keys(over)) out[key] = merge(base[key], over[key]);
+  for (const key of Object.keys(over)) {
+    if (UNSAFE.has(key)) throw Error("Invalid policy: forbidden key " + key);
+    out[key] = merge(base[key], over[key]);
+  }
   return out;
 }
 
@@ -89,13 +94,18 @@ export function validatePolicy(p: Policy): Policy {
   const bad = (name: string): never => { throw Error("Invalid policy: " + name); };
   if (p.version !== 1) bad("version");
   if (!strs(p.gate.requiredChecks) || !p.gate.requiredChecks.length) bad("gate.requiredChecks");
-  for (const k of ["lines", "branches", "functions"] as const) if (!(p.gate.coverage[k] >= 0 && p.gate.coverage[k] <= 100)) bad("gate.coverage." + k);
+  if (typeof p.gate.requireCiEvidence !== "boolean") bad("gate.requireCiEvidence");
+  if (typeof p.acceptanceCriteria.requireTestEvidence !== "boolean" || typeof p.acceptanceCriteria.requireCriteria !== "boolean") bad("acceptanceCriteria flags must be booleans");
+  for (const k of ["lines", "branches", "functions"] as const) {
+    if (typeof p.gate.coverage[k] !== "number" || !(p.gate.coverage[k] >= 0 && p.gate.coverage[k] <= 100)) bad("gate.coverage." + k);
+  }
   if (!strs(p.gate.criticalSecurity.agents) || p.gate.criticalSecurity.agents.some(a => !AGENTS.includes(a))) bad("gate.criticalSecurity.agents");
   if (!strs(p.gate.criticalSecurity.ruleIds)) bad("gate.criticalSecurity.ruleIds");
   if (!pattern(p.acceptanceCriteria.idPattern) || !pattern(p.acceptanceCriteria.testPathPattern)) bad("acceptanceCriteria patterns");
   for (const item of p.mandatoryEvidence) {
     if (!str(item.id) || !pattern(item.match) || !["ci-checks", "coverage", "revision", "acceptance-tests"].includes(item.verifier)) bad("mandatoryEvidence " + item.id);
   }
+  for (const v of ["ci-checks", "coverage", "revision", "acceptance-tests"]) if (!p.mandatoryEvidence.some(i => i.verifier === v)) bad("mandatoryEvidence must include the " + v + " verifier");
   if (new Set(p.mandatoryEvidence.map(i => i.id)).size !== p.mandatoryEvidence.length) bad("mandatoryEvidence ids must be unique");
   if (![...p.gapClasses.technical, ...p.gapClasses.informational].every(pattern)) bad("gapClasses");
   for (const k of ["maxBytes", "initialMaxBytes", "perAgentBytes", "maxFiles", "initialMaxFiles", "maxBytesPerFile"] as const) if (!int(p.context[k], 1)) bad("context." + k);
@@ -103,7 +113,7 @@ export function validatePolicy(p: Policy): Policy {
   for (const k of ["routeGlobs", "configGlobs", "standardsFiles", "testDirs", "sourceExtensions"] as const) if (!strs(p.context[k])) bad("context." + k);
   for (const [kind, list] of Object.entries(p.context.routing)) if (!str(kind) || !strs(list) || list.some(a => !AGENTS.includes(a))) bad("context.routing." + kind);
   if (!int(p.evidence.maxIterations) || p.evidence.maxIterations > 2) bad("evidence.maxIterations (0 to 2)");
-  if (!(p.evidence.maxCostUsd >= 0)) bad("evidence.maxCostUsd");
+  if (typeof p.evidence.maxCostUsd !== "number" || !(p.evidence.maxCostUsd >= 0)) bad("evidence.maxCostUsd");
   if (p.evidence.hints.some(h => !pattern(h.pattern) || !strs(h.kinds))) bad("evidence.hints");
   if (!int(p.reliability.retries) || p.reliability.retries > 2) bad("reliability.retries (0 to 2)");
   if (!int(p.reliability.backoffMs) || !(p.reliability.backoffFactor >= 1) || !int(p.reliability.maxBackoffMs)) bad("reliability backoff");
@@ -111,11 +121,12 @@ export function validatePolicy(p: Policy): Policy {
   if (!strs(h.requiredStatusChecks) || !h.requiredStatusChecks.length || !int(h.integrationId, 1)) bad("humanApproval (the quality gate check is mandatory)");
   if (h.aiMayApprove !== false || h.aiMayMerge !== false || h.manualMergeOnly !== true) bad("humanApproval: AI approval and merge cannot be enabled; merge is manual only");
   for (const [name, a] of Object.entries(h.profiles ?? {})) {
-    if (!int(a.minimumApprovals) || a.minimumApprovals > 6 || a.dismissStaleReviews !== true) bad("humanApproval.profiles." + name);
+    if (!int(a.minimumApprovals) || a.minimumApprovals > 6 || a.dismissStaleReviews !== true ||
+        typeof a.requireCodeOwners !== "boolean" || typeof a.requireLastPushApproval !== "boolean") bad("humanApproval.profiles." + name);
   }
-  const prod = h.profiles?.PRODUCTION;
-  if (!prod || prod.minimumApprovals < 1 || !prod.requireCodeOwners || !prod.requireLastPushApproval) bad("humanApproval.profiles.PRODUCTION (needs 1+ independent approval, code owners, last-push approval)");
-  if (!h.profiles[h.profile]) bad("humanApproval.profile (unknown profile " + h.profile + ")");
+  const prod = Object.hasOwn(h.profiles ?? {}, "PRODUCTION") ? h.profiles.PRODUCTION : undefined;
+  if (!prod || prod.minimumApprovals < 1 || prod.requireCodeOwners !== true || prod.requireLastPushApproval !== true) bad("humanApproval.profiles.PRODUCTION (needs 1+ independent approval, code owners, last-push approval)");
+  if (!Object.hasOwn(h.profiles, h.profile)) bad("humanApproval.profile (unknown profile " + h.profile + ")");
   return p;
 }
 
@@ -124,7 +135,7 @@ export function resolvePolicy(overrides?: unknown): Policy {
 }
 
 export async function loadPolicy(path?: string): Promise<Policy> {
-  const file = path ? path : new URL("../policy.yaml", import.meta.url).pathname;
+  const file = path ? path : fileURLToPath(new URL("../policy.yaml", import.meta.url));
   let text: string;
   try { text = await readFile(file, "utf8"); }
   catch (error) {
@@ -137,7 +148,7 @@ export async function loadPolicy(path?: string): Promise<Policy> {
 /** Effective approval settings. An explicit name overrides the policy's profile; PRODUCTION is the default. */
 export function approvalProfile(policy: Policy, name?: string): ApprovalProfile & { name: string } {
   const chosen = name ?? policy.humanApproval.profile;
-  const found = policy.humanApproval.profiles[chosen];
+  const found = Object.hasOwn(policy.humanApproval.profiles, chosen) ? policy.humanApproval.profiles[chosen] : undefined;
   if (!found) throw Error("Unknown approval profile: " + chosen);
   return { name: chosen, ...found };
 }

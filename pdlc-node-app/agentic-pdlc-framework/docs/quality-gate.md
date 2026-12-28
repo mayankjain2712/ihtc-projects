@@ -44,9 +44,9 @@ Six reviews plus two evidence rounds could want 18 calls, so `maxCalls` is 14. T
 ## Acceptance criterion proof
 
 A test that merely exists is not proof. A criterion is VERIFIED only when all of these hold:
-- an enabled test (not `skip`, `todo`, `xit` or `{skip: true}`, also not inside a skipped `describe`) names the criterion id;
-- that test contains an assertion (comments do not count);
-- the required `tests` CI check passed and the CI evidence belongs to the exact head SHA, with no stale or mismatched revision;
+- an enabled test (not `skip`, `todo`, `xit`, `t.skip()` or `{skip: true}`, also not inside a skipped `describe`) names the criterion id as a whole token (AC-10 never proves AC-1) on a line this PR added;
+- that same test block contains an assertion (comments and string contents do not count);
+- the required `tests` CI check passed and the CI evidence (from the trusted GitHub CI reader: positive check ids, revision equal to the head SHA) belongs to the exact head SHA, with no stale or mismatched revision. Bare check states supplied by a caller are never enough while `gate.requireCiEvidence` is true (the default);
 - the criterion id appears on a test line added by this PR; the test itself is then checked in the head file read from the head SHA when available, otherwise in the PR's added lines. An older test in the base branch never proves a new criterion.
 
 The verifier scans text. It cannot prove the assertion is meaningful; the reviewer agents and the human still judge that.
@@ -84,7 +84,7 @@ The verifier scans text. It cannot prove the assertion is meaningful; the review
 | Merge | manual only | manual only |
 | AI approve or merge | never | never |
 
-Validation refuses a policy that weakens PRODUCTION, drops the quality gate check, or enables AI approval or merge. DEMO can only lower the approval count.
+Validation refuses a policy that weakens PRODUCTION, drops the quality gate check, or enables AI approval or merge. DEMO lowers the approval count to 0. With no approval required, the code-owner and last-push approval requirements that depend on an approval are not applied either; stale approval dismissal and the quality gate check stay on.
 
 `node install/generate-ruleset.mjs --write [--profile demo]` writes `config/human-review.ruleset.json` (PRODUCTION) or `config/human-review.demo.ruleset.json`. Tests fail on drift. `check-approvals.mjs <owner/repo> 0` verifies a DEMO repository. The workflow has read-only permissions and no approve or merge command. Applying a ruleset to GitHub is a manual admin step.
 

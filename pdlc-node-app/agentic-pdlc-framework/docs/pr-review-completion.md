@@ -1,0 +1,251 @@
+# AI PR review and quality gate: completion record
+
+This file is the persistent checklist and evidence record for the AI PR Review & Quality Gate Factory. Update it as work completes. Execution modes: **local** (automated tests, fake or mock provider, no network), **live** (real GitHub Actions run with OpenRouter). Nothing below is called live unless a real run produced it.
+
+## 1. Completion checklist
+
+| # | Item | Status |
+|---|---|---|
+| 1 | Original combined PR #9 kept as backup (`backup/pr9-quality-gate`, tag `backup/pr9-a2fb264`) | done |
+| 2 | Split into five PRs, each under 100,000 serialized bytes | done (sizes in section 2) |
+| 3 | PR #10 installer and CODEOWNERS fixes: reviewed, findings triaged | done, awaiting human review and merge |
+| 4 | PR #11 quality gate core: blockers triaged, genuine defects fixed | done, awaiting human review and merge |
+| 5 | Defect fixes propagated to dependent branches (3, 4, 5) | done (branches rebuilt, local checks green) |
+| 6 | PR 3 context collector opened | **blocked: needs #11 merged** |
+| 7 | PR 4 wiring opened | **blocked: needs PR 3 merged** |
+| 8 | PR 5 workflow, ruleset, docs opened | **blocked: needs #10 and PR 4 merged** |
+| 9 | Live end-to-end run of the new gate on a small PR | **blocked: needs PR 5 merged** |
+| 10 | Fresh review of PR #8 with the new gate | **blocked: needs PR 5 merged** |
+| 11 | Ruleset applied and verified | **blocked: needs your explicit authorization** (commands in section 8) |
+| 12 | Equivalence to PR #9 confirmed on the merged base | **blocked: needs all merges** |
+| 13 | PR #9 closed | **not authorized yet** |
+
+## 2. PR map and input size
+
+Serialized input is `JSON.stringify` of the review input (diff, PR body, CI metadata), measured against the 120,000-byte limit with a 100,000-byte target.
+
+| Order | Branch | PR | Contents | Input size | Depends on |
+|---|---|---|---|---|---|
+| 0 | `split/1-pr5-install-fixes` | #10 | install template sync, app-dir validation, CODEOWNERS | 25,008 B | none |
+| 1 | `split/2-quality-gate-core` | #11 | policy, gaps, proof, gate, retries | see PR | none |
+| 2 | `split/3-context-collector` | pending | read-only context collector, test helpers | about 20 KB | #11 merged |
+| 3 | `split/4-wire-quality-gate` | pending | runtime wiring, CLI flags, evidence loop, failure tests | about 85 KB | PR 2 merged |
+| 4 | `split/5-workflow-ruleset-docs` | pending | workflow, rulesets, approval profiles, docs | about 50 KB | #10 and PR 3 merged |
+
+Merge order: #10 and #11 in any order, then PR 2, PR 3, PR 4.
+
+## 3. PR #10 triage (installer fixes)
+
+Live review of the old gate: INCOMPLETE, 0 blockers, 8 warnings, 3 gaps. INCOMPLETE is the old gate treating any gap as a failure, which the new gate replaces.
+
+| Finding | Classification | Justification |
+|---|---|---|
+| Ambiguity checked before the preserved-workflow exit | Documented design | The installer fails closed when two app folders exist, because the runtime file list needs one app dir. |
+| Installer writes through symlinked `.github` or `.github/workflows` | False positive | `ai-pr-review.mjs` rejects a symlinked `.github`, `.github/workflows` and the workflow file before any write (tests: "symlinked tool folders are not candidates", per-segment symlink test). |
+| App-folder regex duplicated in installer and `evidence.mjs` | Advisory | Deliberate: the installer is standalone. A contract test keeps both identical. |
+| `evidence.mjs` reads `PDLC_APP_DIR` by default | Advisory | Fail-closed when unset or invalid; tested for unset and empty. |
+| Duplicated layout path, brittle source and substring tests | Advisory | Style findings, no behavioural risk. |
+| Missing tests (limit fallback script, nested symlink segment, sub-folder CI checks, no-workflow assertion on the unsafe-folder case) | Advisory test gaps | Behaviour is covered by the other cases. Not changed, to avoid another paid review for a test-only edit. |
+| Gaps asking for ruleset and approval proof | Documented | Human approval is outside this PR. Section 8. |
+
+No confirmed defects, so PR #10 is unchanged.
+
+## 4. PR #11 triage (quality gate core)
+
+Three live reviews ran: run 1 (8 blockers), run 2 (13), run 3 (14, final head `841cb11`). Findings repeat across agents, so they are deduplicated below. Line numbers are from the reviewed heads. After the fixes in this section a fourth review is run once.
+
+### Genuine defects (fixed)
+
+| Finding (agents) | File:line | Root cause | Evidence | Resolution | Regression test |
+|---|---|---|---|---|---|
+| `AC-10` proves `AC-1` (code, security) | proof.ts:32 | substring `includes` | run 1 | whole-token match | proof.test "whole-token match" |
+| Commented-out test counts (code, requirements) | proof.ts:27 | blocks parsed before comments were removed | run 1 | comments blanked first | proof.test "block or line comments" |
+| Unchanged head test satisfies "added line" policy (code, requirements, architecture) | gaps.ts:93 | head files replaced the diff as proof source | run 2 | id must be on an added line inside the same enabled test | quality-gate "unchanged head test" |
+| Id and assertion can come from different blocks (code, architecture, testing) | gaps.ts:122 | two independent checks | run 3 | one block check: id line is added, test enabled, assertion in the same block | proof.test "same enabled test block" |
+| Assertion text inside strings, `t.skip()`, continuation-line skip, `{skip:false}` misread (security, requirements) | proof.ts:7,32,36 | regex scan on raw text | runs 1 to 3 | strings stripped before assertion check, runtime skip, header window, lookahead fix | proof.test "assertion-shaped strings" |
+| Bare check states reach PASS, ids 0 or negative accepted, coverage not required without CI (all agents) | gaps.ts:64,73,87 | caller-supplied states trusted | runs 1 to 3 | `gate.requireCiEvidence` (default true): trusted CI reader evidence with positive ids, bound revision, and coverage is required | quality-gate "CI evidence must come from the trusted CI reader" |
+| Revision integrity verified with no head binding (all agents) | gaps.ts:83,87 | no expected head and no CI | runs 1 to 3 | PENDING unless CI evidence or `expectedRevision` binds the head | same test |
+| Gap naming a proven then an unproven criterion is advisory (code, security, requirements) | gaps.ts:157 | first named criterion decided the class | runs 1 and 3 | any unproven criterion keeps it MANDATORY | quality-gate "proven and an unproven criterion" |
+| Similar gaps about different criteria merged (code, requirements) | gaps.ts:38 | similarity ignored ids | runs 1 and 3 | gaps with different criterion ids are never merged | quality-gate "different criteria are never merged" |
+| Security attribution lost by finding dedup (security, architecture) | gate.ts:11 | critical check ran after dedup | run 1 | critical check sees every agent's findings | quality-gate "security agent's finding" |
+| Blank or truthy-string values pass policy validation (code, security) | policy.ts:92 to 117 | untyped checks | run 1 | strict types for numbers, booleans and profiles | policy.test "type-strict" |
+| Inherited profile names (`constructor`) accepted | policy.ts:118,140 | plain property lookup | run 1 | `Object.hasOwn` | policy.test "type-strict" |
+| Prototype keys in overrides | policy.ts:79 | merge did not reject them | run 1 | forbidden keys throw | policy.test "type-strict" |
+| Empty `mandatoryEvidence` accepted | policy.ts:96 | no invariant | run 1 | all four verifiers required | policy.test "type-strict" |
+| Percent-encoded path breaks default policy load | policy.ts:127 | `URL.pathname` | run 1 | `fileURLToPath` | covered by every default load |
+
+### Documented limitations (not changed)
+
+| Finding | Why it is not a defect of this change |
+|---|---|
+| A passing `tests` job does not prove the specific test ran (all agents, 5 blockers) | Needs per-test result attestation from CI (test reports bound to the head), which is a new feature. The gate binds the suite result to the head SHA, requires an enabled asserting test and requires the CI job id. Stated in the docs and in "Known limitations". |
+| Coverage scope is not checked against policy files | Thresholds come from CI evidence for this head; scope validation is an enhancement. |
+| Text scan cannot prove an assertion is meaningful | Static scan is a floor; reviewer agents and humans judge quality. |
+| Retry on 5xx and missing status may re-bill | Only provider rejections before a usable response are retried, at most twice, and usage is counted. Timeouts are never retried. |
+| Policy loaded relative to the running checkout | By design: the workflow runs the base checkout, so the policy is the base policy. |
+| YAML parser ignores escaped quotes | `policy.yaml` uses none; the parser rejects anchors, tags and block scalars. Limitation of the dependency-free parser. |
+| DEMO also relaxes code owners and last-push approval | Wording fixed: with zero required approvals those requirements do not apply. |
+
+### Duplicates and false positives
+- "Multiple rounds for one agent make order matter" (gate.ts:40): false positive. The runtime keeps one merged result per agent.
+- "Stale CI test never tests staleness" (quality-gate.test:56): the test constructs a different revision; the incomplete result came from null coverage as well. Covered by the premerge stale CI test.
+- Gaps asking for human approval or a job log are workflow evidence outside the gate (documented).
+
+## 5. Quality gate decision matrix
+
+Deterministic code decides. Agents supply findings and gaps only.
+
+| Status | Exit | Triggers |
+|---|---|---|
+| FAIL | 1 | confirmed BLOCKER, critical security violation, failed mandatory CI |
+| INCOMPLETE | 2 | mandatory evidence unavailable or unverified, required agent failed or did not run, CI missing or pending, stale or mismatched SHA, incomplete diff, mock review, budget exhaustion before mandatory verification |
+| PASS_WITH_WARNINGS | 0 | all mandatory CI, agents and evidence verified, zero blockers, only advisory findings |
+| PASS | 0 | nothing unresolved |
+
+Precedence FAIL > INCOMPLETE > PASS_WITH_WARNINGS > PASS.
+
+## 6. Architecture
+
+```mermaid
+flowchart TD
+  A[Pull request event] --> B[Checkout trusted BASE commit]
+  B --> C[Read PR through read-only GitHub MCP]
+  C --> D{Integrity and CI evidence}
+  D -- SHA mismatch or incomplete diff --> I[INCOMPLETE, no model call]
+  D -- required CI failed --> F[FAIL, no model call]
+  D -- ok --> E[Fetch head objects as inert data, record status]
+  E --> G[Context collector: base context, head files as untrusted data]
+  G --> H[Six agents, validate, retry twice with backoff]
+  H --> J[Dedupe and classify gaps from trusted policy]
+  J --> K{Open gaps with new evidence, round at most 2?}
+  K -- yes --> L[Retrieve evidence, re-run only asking agents]
+  L --> J
+  K -- no --> M[Deterministic quality gate]
+  M --> N[FAIL / INCOMPLETE / PASS_WITH_WARNINGS / PASS]
+  N --> O[report.json, report.md, step summary]
+  O --> P[Independent human approval via ruleset]
+```
+
+### Agent responsibilities
+code (correctness), security (secrets, injection, authorization), architecture (layering, dependencies, standards), testing (assertions and coverage of the change), requirements (acceptance criteria), performance (cost of the change). Each returns structured findings and gaps; none can decide the status.
+
+### Context collection
+Selective and budgeted (`policy.yaml` `context`): base version of changed files, route registrations, app config, imported dependencies, related tests, standards, acceptance criteria, plus the head version of changed files labelled UNTRUSTED. Retrieval is read-only (`git ls-tree` and `cat-file` by SHA, regular blobs only). Initial 30 KB and 12 files, total 60 KB and 24 files, 6 KB per file. Nothing is truncated silently: truncated items are marked.
+
+### Evidence resolution loop
+After the first pass each open gap triggers targeted retrieval. Only the asking agents re-run, at most two rounds, stopping when nothing new exists, when the 14-call budget is reached, or when the evidence cost cap is hit. A cut is always reported as a gap. Prior findings are never dropped and a failed re-run never replaces a completed review.
+
+### Configuration and guardrails
+`policy.yaml` (loaded from the trusted base): gate, acceptance criteria, mandatory evidence, gap classes, context budget, evidence loop, reliability, human approval. Hard limits enforced on load: iterations and retries at most 2, AI approve and merge false, manual merge only, PRODUCTION strict. Runtime limits: 14 calls, 120,000-byte input, observed-cost threshold in `factory.config.json`. Authentication and credit errors (401, 402, 403) stop all requests. The privileged workflow never checks out, installs or runs head code.
+
+## 7. Test scenario matrix
+
+| # | Scenario | Expected | Actual | Evidence (test) | Mode | Result |
+|---|---|---|---|---|---|---|
+| 1 | Clean PR | PASS | PASS | quality-gate "PASS: everything verified" | local | pass |
+| 2 | Advisory findings | PASS_WITH_WARNINGS | as expected | quality-gate "PASS_WITH_WARNINGS" | local | pass |
+| 3 | Missing mandatory evidence | INCOMPLETE | as expected | premerge "missing mandatory evidence" | local | pass |
+| 4 | Confirmed blocker | FAIL | as expected | quality-gate "FAIL: blockers, critical security" | local | pass |
+| 5 | Failed mandatory CI | FAIL, no model call | as expected | premerge "missing CI evidence is INCOMPLETE, failed CI is FAIL" | local | pass |
+| 6 | Agent timeout | INCOMPLETE, 1 call | as expected | premerge failure matrix | local | pass |
+| 7 | Invalid JSON | 2 retries then INCOMPLETE | as expected | reliability, premerge matrix | local | pass |
+| 8 | Empty response | 2 retries then INCOMPLETE | as expected | same | local | pass |
+| 9 | Rate limit 429 | bounded retry | as expected | premerge matrix, "rate limit that clears" | local | pass |
+| 10 | Insufficient credits 402 | 1 call, all requests stop | as expected | premerge "HTTP 402" | local | pass |
+| 11 | Missing repository context | evidence retrieved, agent re-run | as expected | evidence-loop "gap is resolved by retrieved evidence" | local | pass |
+| 12 | Head fetch failure | INCOMPLETE if mandatory evidence needs head files, else advisory | as expected | premerge "head fetch failed" (2 tests) | local | pass |
+| 13 | Budget exhaustion | no false PASS | as expected | premerge "budget exhausted with mandatory evidence missing" | local | pass |
+| 14 | Duplicate findings | one gap | as expected | quality-gate "repeated reviews", premerge duplicate gaps | local | pass |
+| 15 | SHA mismatch | INCOMPLETE | as expected | premerge "stale SHA" | local | pass |
+| 16 | Untrusted PR instructions | policy unchanged | as expected | scenarios "scenario 16" | local | pass |
+| 17 | Missing acceptance criterion test | INCOMPLETE | as expected | quality-gate PR #8 regression, premerge AC proof tests | local | pass |
+| 18 | Required human approval | selected profile enforced | ruleset matches profile | generate-ruleset tests | local | pass |
+| 19 | Input over the limit | explicit rejection, no call | as expected | scenarios "scenario 19" | local | pass |
+| 20 | Installer | every runtime file listed, present and self-contained | as expected | install runtime-files tests, installer tests | local | pass |
+
+**Live validation status:** no scenario has run live against the new gate yet. The live runs so far (PR #10 and #11 reviews, earlier PR #5 to #9 runs) executed the old base-branch gate. Live validation of the new gate happens after PR 5 merges (section 9).
+
+## 8. Human approval and ruleset (not applied)
+
+Profiles are in `policy.yaml` under `humanApproval`. PRODUCTION is the default.
+
+| | PRODUCTION | DEMO |
+|---|---|---|
+| Independent approvals | 1 | 0 |
+| Code owner review, last-push approval | yes | not applicable with 0 approvals |
+| Stale approval dismissal | yes | yes |
+| Quality gate check `PDLC live AI review` | required | required |
+| Merge | manual only | manual only |
+| AI approve or merge | never | never |
+
+This repository has one collaborator, so a PRODUCTION approval cannot come from someone other than the author. Choose a second reviewer, or use DEMO.
+
+Commands to apply (run only after you authorize; replace nothing, `OWNER/REPO` is `mayankjain2712/ihtc-projects`):
+
+```bash
+# 1. repo setting: auto-merge off
+gh api -X PATCH repos/OWNER/REPO -f allow_auto_merge=false
+# 2. generate from policy.yaml and check for drift
+node agentic-pdlc-framework/install/generate-ruleset.mjs --check                  # PRODUCTION
+node agentic-pdlc-framework/install/generate-ruleset.mjs --check --profile demo   # DEMO
+# 3. create the ruleset (pick one file)
+gh api -X POST repos/OWNER/REPO/rulesets --input agentic-pdlc-framework/install/config/human-review.ruleset.json        # PRODUCTION
+gh api -X POST repos/OWNER/REPO/rulesets --input agentic-pdlc-framework/install/config/human-review.demo.ruleset.json   # DEMO
+# 4. verify (second argument is the minimum approvals: 1 for PRODUCTION, 0 for DEMO)
+node agentic-pdlc-framework/install/check-approvals.mjs OWNER/REPO 1
+```
+
+`check-approvals.mjs` also checks the `production` environment reviewers; configure those first or expect that one item to report.
+
+## 9. Live validation plan (after PR 5 merges)
+
+1. Open a small PR (docs only). Expect PASS or PASS_WITH_WARNINGS, six agents COMPLETE, head fetch status `fetched`, artifact `ai-review-<n>-<attempt>` with `report.json` and `report.md`, step summary showing reasons and head fetch.
+2. Open a small PR with an acceptance criterion and no test. Expect INCOMPLETE naming `acceptance-test-mapping`.
+3. Re-run the AI review on PR #8 against the updated base and read its report. State whether it is eligible for human approval.
+4. Compare token use, cost and duration in `report.json` telemetry.
+5. Confirm `git diff backup/pr9-quality-gate <merged base>` shows only the documented fixes (section 10).
+
+## 10. Intentional differences from the original PR #9
+
+Defect fixes in section 4, the CI evidence requirement, two workflow tests moved to `workflow-safety.test.ts`, and the new scenario, proof and installer-runtime tests. Nothing was removed.
+
+## 11. Installation and execution
+
+```bash
+node agentic-pdlc-framework/install/ai-pr-review.mjs --install      # copies the workflow and runtime files
+cd agentic-pdlc-framework/tools/ai-pr-review-factory
+npm test                                                             # local tests
+node src/cli.ts --input pr.json --mock --out runs/demo               # mock, always INCOMPLETE
+```
+
+Live runs happen in GitHub Actions (variables `AI_PR_REVIEW_LIVE`, `OPENROUTER_*`, `PDLC_CI_JOB_NAMES`).
+
+## 12. Known limitations
+
+- Suite-level CI evidence: the gate cannot see which individual test ran.
+- Static test scan, not an AST.
+- Local runs without GitHub CI evidence can never exceed INCOMPLETE.
+- Review quality depends on the model; findings vary run to run, so reviewers should read the evidence, not just the colour.
+- One paid review costs about 0.5 USD at this PR size.
+- A single collaborator cannot satisfy PRODUCTION approval.
+
+## 13. Remaining manual actions
+
+Merge #10 and #11 after human review, tell me, then I open PR 2, PR 3 and PR 4 in order. Decide the approval profile and authorize the ruleset. Close PR #9 only after the equivalence check.
+
+## 14. Readiness assessment (current state, before merge)
+
+| Area | State | Evidence |
+|---|---|---|
+| Multi-agent orchestration | Implemented, local tests, not live on new gate | six agents, targeted re-runs |
+| Context engineering | Implemented | collector, budgets, routing |
+| Agent harness | Implemented | validation, retries, checkpoint and resume |
+| Tool integration | Implemented | GitHub MCP read-only, OpenRouter, git readers |
+| Self-correction | Implemented | evidence loop, testing citation correction |
+| Guardrails | Implemented | trusted base policy, caps, no head execution |
+| Human-in-the-loop | Implemented, not applied | profiles, generated rulesets |
+| Reliability | Implemented | failure matrix tests |
+| Observability | Implemented | attempts, rounds, sources, tokens, cost in reports |
+| Cost management | Implemented | 14 calls, cost threshold, evidence cap |
+| Reusability | Implemented | policy file, `--policy`, provider interface |
+| Evaluation and testing | Local complete, live pending | sections 7 and 9 |

@@ -10,6 +10,7 @@ import { parseFindings } from "../src/validation.ts";
 import type { ReviewInput } from "../src/types.ts";
 
 const input: ReviewInput = JSON.parse(await readFile(new URL("../examples/risky-pr.json",import.meta.url),"utf8"));
+input.ci = { revision: input.revision, base: "b", ids: { tests: 11, lint: 12, sast: 13 }, coverage: { include: "src/**", exclude: null, lines: 95, branches: 90, functions: 95 } };
 const checks = { tests:"PASS", lint:"PASS", sast:"PASS" } as const;
 const finding = {ref:2, severity:"WARNING", ruleId:"UNSAFE_PARSE", evidence:"JSON.parse", message:"May throw", recommendation:"Validate input"};
 const answer = (item: object) => JSON.stringify({findings:[item], gaps:[]});

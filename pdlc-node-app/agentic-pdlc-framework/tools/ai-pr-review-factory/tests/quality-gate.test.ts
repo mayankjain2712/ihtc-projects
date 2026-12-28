@@ -13,7 +13,9 @@ const CHECKS = { tests: "PASS", lint: "PASS", sast: "PASS" } as const;
 const diff = "diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -0,0 +1 @@\n+export const a = 1\n";
 const testDiff = (ids: string[]) => diff + "diff --git a/tests/a.test.js b/tests/a.test.js\n--- /dev/null\n+++ b/tests/a.test.js\n@@ -0,0 +1," + ids.length * 3 + " @@\n" +
   ids.map(id => `+test('${id}: covered', () => {\n+  assert.ok(true)\n+})`).join("\n") + "\n";
-const base: ReviewInput = { id: "PR-1", revision: "abc", diff, checks: CHECKS, requirements: "Plain requirements" };
+/** CI evidence as the trusted GitHub CI reader produces it, bound to one revision. */
+const ciFor = (revision: string) => ({ revision, base: "b", ids: { tests: 11, lint: 12, sast: 13 }, coverage: { include: "src/**", exclude: null, lines: 95, branches: 90, functions: 95 } });
+const base: ReviewInput = { id: "PR-1", revision: "abc", diff, checks: CHECKS, ci: ciFor("abc"), requirements: "Plain requirements" };
 const usage = { inputTokens: 1, outputTokens: 1, costUsd: 0 };
 
 function done(agent: Agent, extra: Partial<AgentResult> = {}): AgentResult {
@@ -192,6 +194,43 @@ test("an unchanged head test that already names the criterion is not proof: the 
   const input = { ...base, requirements: "IHTC-9-AC-1 first", headTests };
   const old = run(input, all());
   assert.equal(old.status, "INCOMPLETE");
-  assert.match(old.mandatory.find(m => m.verifier === "acceptance-tests")!.detail, /no added test line names IHTC-9-AC-1/);
+  assert.match(old.mandatory.find(m => m.verifier === "acceptance-tests")!.detail, /no enabled test block with an added line naming IHTC-9-AC-1/);
   assert.equal(run({ ...input, diff: testDiff(["IHTC-9-AC-1"]) }, all()).status, "PASS");
+});
+
+test("CI evidence must come from the trusted CI reader: bare check states and invalid ids never reach PASS", () => {
+  const { ci, ...bare } = base;
+  const none = run(bare as ReviewInput, all());
+  assert.equal(none.status, "INCOMPLETE");
+  assert.match(none.reasons.join(), /No CI evidence/);
+  const zero = run({ ...base, ci: { ...ci!, ids: { tests: 0, lint: -1, sast: 13 } } }, all());
+  assert.equal(zero.status, "INCOMPLETE");
+  const noCoverage = run({ ...base, ci: { ...ci!, coverage: null } }, all());
+  assert.equal(noCoverage.status, "INCOMPLETE");
+  const optOut = resolvePolicy({ gate: { requireCiEvidence: false } });
+  assert.equal(run(bare as ReviewInput, all(), {}, [], optOut).status, "PASS", "explicit opt-out is the only way to accept caller-supplied states");
+  assert.equal(resolvePolicy({}).gate.requireCiEvidence, true, "the default requires trusted CI evidence");
+});
+
+test("a gap naming a proven and an unproven criterion stays mandatory in either order", () => {
+  const input = { ...base, requirements: "IHTC-9-AC-1 first\nIHTC-9-AC-2 second", diff: testDiff(["IHTC-9-AC-1"]) };
+  for (const text of ["IHTC-9-AC-1 and IHTC-9-AC-2 lack proof of behaviour", "IHTC-9-AC-2 and IHTC-9-AC-1 lack proof of behaviour"]) {
+    const g = run(input, all({ testing: { gaps: [text] } }));
+    assert.equal(g.status, "INCOMPLETE", text);
+    assert.equal(g.unresolvedMandatory.length, 1, text);
+  }
+});
+
+test("gaps about different criteria are never merged by deduplication", () => {
+  const a = "Missing proof that the criterion IHTC-9-AC-1 behaves correctly for the new field filter query parameter handling";
+  const merged = dedupeGaps([{ text: a, agent: "testing" }, { text: a.replace("AC-1", "AC-2"), agent: "code" }]);
+  assert.equal(merged.length, 2);
+  assert.equal(dedupeGaps([{ text: a, agent: "testing" }, { text: a.toUpperCase(), agent: "code" }]).length, 1);
+});
+
+test("a security agent's finding still counts as critical when another agent reported the same finding first", () => {
+  const code = finding("code", "BLOCKER", "HARDCODED_SECRET"), sec = finding("security", "BLOCKER", "HARDCODED_SECRET");
+  const g = run(base, all({ code: { findings: [code] }, security: { findings: [sec] } }));
+  assert.equal(g.status, "FAIL");
+  assert.match(g.reasons.join(), /critical security/);
 });

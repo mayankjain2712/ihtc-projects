@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { review } from "../src/factory.ts";
 import { resolvePolicy } from "../src/policy.ts";
 import { memoryReader, type RepoReader } from "../src/collector.ts";
-import { CHECKS, dir, files, input, noSleep, reader, scripted } from "./helpers.ts";
+import { CHECKS, ciFor, dir, files, input, noSleep, reader, scripted } from "./helpers.ts";
 
 // A small first pass leaves room for the evidence rounds to fetch more.
 const policy = resolvePolicy({ context: { initialMaxFiles: 1, initialMaxBytes: 5000 } });
@@ -82,7 +82,7 @@ test("verified evidence for the same revision is preserved and not fetched again
   assert.ok(reads1.length > 0);
   assert.deepEqual(reads2.filter(p => p !== "src/task-routes.js"), [], "cached sources are reused, not re-read (only the changed file is read to find its imports)");
   assert.deepEqual(r2.evidence.sources.map(s => s.sha256), r1.evidence.sources.map(s => s.sha256));
-  const other = await review({ ...input, revision: "different" }, { ...(await opts(scripted().provider)), reader: counting(reader(), reads2), evidenceCache: cache });
+  const other = await review({ ...input, revision: "different", ci: ciFor("different") }, { ...(await opts(scripted().provider)), reader: counting(reader(), reads2), evidenceCache: cache });
   assert.ok(reads2.length > 0, "a cache for another revision is ignored");
   assert.equal(other.revision, "different");
 });

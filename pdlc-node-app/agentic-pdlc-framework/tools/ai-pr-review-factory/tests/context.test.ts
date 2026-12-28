@@ -18,7 +18,7 @@ const lock=file("app/package-lock.json",['"resolved": "file:other"', '"hasInstal
 const tests=file("app/tests/main.test.js",Array(40).fill("assert.ok(true)"));
 const src=file("app/src/main.js",["run()"]);
 const input:ReviewInput={id:"one",revision:"abc",diff:lock+src+tests,requirements:"Run.",
-  checks:{tests:"PASS",lint:"PASS",sast:"PASS"}};
+  checks:{tests:"PASS",lint:"PASS",sast:"PASS"},ci:{revision:"abc",base:"b",ids:{tests:11,lint:12,sast:13},coverage:{include:"src/**",exclude:null,lines:95,branches:90,functions:95}}};
 
 test("CI metadata, raw security coverage, lockfile signals and per-agent sizing",()=>{
   const {packets,bytes,fullBytes}=buildPackets(input,config,true);

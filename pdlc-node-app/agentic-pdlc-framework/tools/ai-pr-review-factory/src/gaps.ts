@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { addedLines } from "./diff.ts";
-import { names, proveCriterion } from "./proof.ts";
+import { proveCriterion } from "./proof.ts";
 import type { Gap, GapClass, ReviewInput, AgentResult } from "./types.ts";
 import type { Policy } from "./policy.ts";
 import { matcher } from "./policy.ts";
@@ -28,6 +28,10 @@ export const gapKey = (text: string) =>
 const AGENT_PREFIX = /^(code|security|architecture|testing|requirements|performance|engine):\s*/i;
 export const stripAgent = (text: string) => text.replace(AGENT_PREFIX, "").trim();
 
+const ID_ANY = /\b[A-Z][A-Z0-9]*-\d+-AC-\d+\b|\bAC-?\d+\b/gi;
+/** Gaps about different acceptance criteria are different obligations and are never merged. */
+const acceptanceKey = (text: string) => [...new Set((text.match(ID_ANY) ?? []).map(s => s.toUpperCase()))].sort().join(",");
+
 /** Merge duplicate gaps from several agents or rounds into one entry that lists who raised it. */
 export function dedupeGaps(raw: { text: string; agent: string }[]): Gap[] {
   const gaps: (Gap & { t: Set<string> })[] = [];
@@ -35,7 +39,8 @@ export function dedupeGaps(raw: { text: string; agent: string }[]): Gap[] {
     const clean = stripAgent(text);
     if (!clean) continue;
     const t = tokens(clean);
-    const hit = gaps.find(g => g.key === gapKey(clean) || similar(g.t, t));
+    const ids = acceptanceKey(clean);
+    const hit = gaps.find(g => acceptanceKey(g.text) === ids && (g.key === gapKey(clean) || similar(g.t, t)));
     if (hit) { if (!hit.raisedBy.includes(agent)) hit.raisedBy.push(agent); continue; }
     gaps.push({ key: gapKey(clean), text: clean, class: "ADVISORY", status: "OPEN", raisedBy: [agent], t });
   }
@@ -57,11 +62,17 @@ function acceptanceIds(text: string | undefined, policy: Policy): string[] {
   return [...new Set(text.match(new RegExp(policy.acceptanceCriteria.idPattern, "g")) ?? [])];
 }
 
+const noCi = (input: ReviewInput, policy: Policy) => policy.gate.requireCiEvidence && !input.ci;
+const validId = (n: unknown) => Number.isSafeInteger(n) && (n as number) > 0;
+
 function verifyChecks(input: ReviewInput, policy: Policy) {
+  if (noCi(input, policy) && !policy.gate.requiredChecks.some(c => input.checks?.[c] === "FAIL")) {
+    return { state: "PENDING" as const, detail: "No CI evidence from the trusted GitHub CI reader for this head" };
+  }
   const states = policy.gate.requiredChecks.map(c => [c, input.checks?.[c] ?? "UNKNOWN"] as const);
   const failed = states.filter(([, s]) => s === "FAIL").map(([c]) => c);
   const pending = states.filter(([, s]) => s !== "PASS" && s !== "FAIL").map(([c]) => c);
-  const missingIds = input.ci ? policy.gate.requiredChecks.filter(c => !Number.isSafeInteger(input.ci!.ids?.[c])) : [];
+  const missingIds = input.ci ? policy.gate.requiredChecks.filter(c => !validId(input.ci!.ids?.[c])) : [];
   if (failed.length) return { state: "FAILED" as const, detail: "Failed: " + failed.join(", ") };
   if (pending.length || missingIds.length) {
     return { state: "PENDING" as const, detail: "Pending or unavailable: " + [...new Set([...pending, ...missingIds])].join(", ") };
@@ -70,7 +81,10 @@ function verifyChecks(input: ReviewInput, policy: Policy) {
 }
 
 function verifyCoverage(input: ReviewInput, policy: Policy) {
-  if (!input.ci) return { state: "VERIFIED" as const, detail: "Not applicable outside CI" };
+  if (!input.ci) {
+    return policy.gate.requireCiEvidence ? { state: "PENDING" as const, detail: "No CI coverage evidence for this head" }
+      : { state: "VERIFIED" as const, detail: "Not applicable outside CI" };
+  }
   const c = input.ci.coverage, t = policy.gate.coverage;
   const ok = input.ci.revision === input.revision && input.checks?.tests === "PASS" && !!c &&
     c.lines >= t.lines && c.branches >= t.branches && c.functions >= t.functions;
@@ -78,12 +92,15 @@ function verifyCoverage(input: ReviewInput, policy: Policy) {
     : { state: "PENDING" as const, detail: "Coverage threshold evidence unavailable for this revision" };
 }
 
-function verifyRevision(input: ReviewInput) {
+function verifyRevision(input: ReviewInput, policy: Policy) {
   if (input.integrityError) return { state: "PENDING" as const, detail: "Incomplete diff or changed PR: " + input.integrityError };
   if (input.expectedRevision && input.expectedRevision !== input.revision) {
     return { state: "PENDING" as const, detail: "Stale review: reviewed " + input.revision + ", PR head is " + input.expectedRevision };
   }
   if (input.ci && input.ci.revision !== input.revision) return { state: "PENDING" as const, detail: "Stale CI evidence" };
+  if (policy.gate.requireCiEvidence && !input.ci && !input.expectedRevision) {
+    return { state: "PENDING" as const, detail: "Nothing binds the reviewed revision to the pull request head" };
+  }
   return { state: "VERIFIED" as const, detail: "Reviewed revision matches the pull request head" };
 }
 
@@ -110,16 +127,16 @@ function verifyCriteria(input: ReviewInput, policy: Policy, _extraTestText: stri
     const criteria = ids.map(id => ({ id, verified: false, reason: "head files unavailable" }));
     return { state: "PENDING" as const, criteria, detail: "Head commit files could not be fetched; acceptance tests cannot be verified" };
   }
-  const executed = input.checks?.tests === "PASS" && (!input.ci || input.ci.revision === input.revision) &&
+  const bound = input.ci ? input.ci.revision === input.revision : !policy.gate.requireCiEvidence;
+  const executed = input.checks?.tests === "PASS" && bound &&
     !(input.expectedRevision && input.expectedRevision !== input.revision);
   const files = testSources(input, policy);
   const test = new RegExp(rule.testPathPattern);
-  const added = addedLines(input.diff).filter(l => test.test(l.file)).map(l => l.text).join("\n");
+  const added = addedLines(input.diff).filter(l => test.test(l.file)).map(l => l.text);
   const criteria = ids.map(id => {
     if (!rule.requireTestEvidence) return { id, verified: true };
-    // Policy: the id must appear on an added test line. Head files then decide whether that test is enabled and asserts.
-    if (!names(added, id)) return { id, verified: false, reason: "no added test line names " + id };
-    const proof = proveCriterion(files, id);
+    // Policy: the id must be on an added test line, inside the same enabled test block that asserts.
+    const proof = proveCriterion(files, id, added);
     if (!proof.verified) return { id, verified: false, reason: proof.reason };
     return executed ? { id, verified: true, reason: proof.reason + "; tests passed for this head" }
       : { id, verified: false, reason: "test passing for this head SHA is not confirmed" };
@@ -136,7 +153,7 @@ export function verifyMandatory(input: ReviewInput, policy: Policy, extraTestTex
     switch (item.verifier) {
       case "ci-checks": return { ...base, ...verifyChecks(input, policy) };
       case "coverage": return { ...base, ...verifyCoverage(input, policy) };
-      case "revision": return { ...base, ...verifyRevision(input) };
+      case "revision": return { ...base, ...verifyRevision(input, policy) };
       default: return { ...base, ...verifyCriteria(input, policy, extraTestText) };
     }
   });
@@ -153,15 +170,12 @@ export function classifyGap(gap: Pick<Gap, "text">, policy: Policy, mandatory: M
   const criteria = mandatory.find(m => m.verifier === "acceptance-tests")?.criteria ?? [];
   const named = [...acceptanceIds(gap.text, policy),
     ...[...gap.text.matchAll(/\bAC-?(\d+)\b/gi)].flatMap(m => criteria.filter(c => c.id.endsWith("-AC-" + m[1])).map(c => c.id))];
-  for (const id of named) {
-    const known = criteria.find(c => c.id === id);
-    if (!known) continue;
-    // Test references prove the criterion is covered, not the specific proof a reviewer asked for.
-    // So a covered criterion keeps the gap visible but advisory; an uncovered one blocks.
-    return known.verified
-      ? { class: "ADVISORY", status: "OPEN", rule: "ac:" + id, reason: id + " has test evidence; extra proof requested is advisory" }
-      : { class: "MANDATORY", status: "OPEN", rule: "ac:" + id };
-  }
+  const known = [...new Set(named)].map(id => criteria.find(c => c.id === id)).filter((c): c is NonNullable<typeof c> => !!c);
+  // Any unproven criterion named in the gap keeps it mandatory. Only when every named criterion
+  // has test evidence is the extra proof a reviewer asked for advisory (still visible).
+  const unproven = known.find(c => !c.verified);
+  if (unproven) return { class: "MANDATORY", status: "OPEN", rule: "ac:" + unproven.id };
+  if (known.length) return { class: "ADVISORY", status: "OPEN", rule: "ac:" + known[0].id, reason: known.map(c => c.id).join(", ") + " has test evidence; extra proof requested is advisory" };
   for (const item of policy.mandatoryEvidence) {
     if (!new RegExp(item.match, "i").test(gap.text)) continue;
     const result = mandatory.find(m => m.id === item.id);
