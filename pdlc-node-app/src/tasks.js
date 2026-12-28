@@ -25,6 +25,8 @@ export class TaskValidationError extends TypeError {}
  * @property {(id: string, patch: unknown) => Task | null} update
  */
 
+/** Public task properties; the HTTP layer derives its `fields` allow-list from this. */
+export const TASK_FIELDS = ['id', 'title', 'completed']
 const ALLOWED_KEYS = ['title', 'completed']
 const MAX_TITLE_LENGTH = 200
 const DEFAULT_MAX_TASKS = 10000

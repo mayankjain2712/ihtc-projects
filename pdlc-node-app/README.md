@@ -70,7 +70,7 @@ curl -i 'http://127.0.0.1:3000/api/tasks/1?fields=owner'
 ```
 
 - Names can be in any order. Whitespace around a name is trimmed and `%2C` is accepted for a comma. The query is decoded once.
-- `id` is returned only when selected.
+- When `fields` is supplied, `id` is returned only if it is selected. Without `fields` the full task, including `id`, is returned.
 - `400 Bad Request`: `{"error": "Invalid fields parameter"}` for an empty or whitespace-only value, an empty list entry, a duplicate name, a repeated `fields` parameter, a wrong-case name, a wildcard or an unknown name. One bad name rejects the whole request.
 - `fields` is checked before the task lookup, so an invalid value returns `400` even when the task does not exist. A valid or omitted `fields` for an unknown ID returns `404`.
 - `HEAD` returns the same status and headers as `GET`, with no body.

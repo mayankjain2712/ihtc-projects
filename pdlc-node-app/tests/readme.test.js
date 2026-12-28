@@ -21,7 +21,13 @@ test('IHTC-4-AC-11: README documents the PATCH example and every error response'
 
 test('IHTC-6: README documents fields selection with curl examples, field names and errors', async () => {
   const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8')
-  const section = readme.split('### Example: `GET /api/tasks/:id?fields=`')[1].split('### Validation')[0]
+  const heading = '### Example: `GET /api/tasks/:id?fields=`'
+  assert.ok(readme.includes(heading), 'fields example heading is missing')
+  const section = readme.split(heading)[1].split('### Validation')[0]
+  assert.match(section, /curl 'http:\/\/127\.0\.0\.1:3000\/api\/tasks\/1'\n/)
+  assert.match(section, /curl 'http:\/\/127\.0\.0\.1:3000\/api\/tasks\/1\?fields=id'/)
+  assert.match(section, /curl -i 'http:\/\/127\.0\.0\.1:3000\/api\/tasks\/1\?fields=owner'/)
+  assert.match(section, /Without `fields` the full task, including `id`, is returned/)
   assert.match(section, /curl 'http:\/\/127\.0\.0\.1:3000\/api\/tasks\/1\?fields=title,completed'/)
   assert.match(section, /`id`, `title` and `completed`/)
   assert.match(section, /case-sensitive/)

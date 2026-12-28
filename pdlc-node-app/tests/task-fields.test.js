@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { request } from 'node:http'
 import { test } from 'node:test'
 import { createTaskStore } from '../src/tasks.js'
 import { fetch, portOf, startApp } from './http.js'
@@ -139,42 +140,81 @@ test('IHTC-6-AC-5: selection is read-only and reflects the latest PATCH values',
   ])
 })
 
-test('IHTC-6-AC-6: HEAD mirrors GET status and headers without a body', async (t) => {
+/**
+ * Raw HTTP request so the client adds no cache headers and the wire bytes are visible.
+ * @param {Server} app @param {string} path @param {string} method @param {Record<string, string>} [headers]
+ * @returns {Promise<{ status: number | undefined, headers: Record<string, unknown>, bytes: number }>}
+ */
+function raw(app, path, method, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port: portOf(app), path, method, headers, agent: false }, (res) => {
+      let bytes = 0
+      res.on('data', (chunk) => { bytes += chunk.length })
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, bytes }))
+    })
+    req.on('error', reject)
+    req.end()
+  })
+}
+
+/** @param {Record<string, unknown>} headers */
+function stable(headers) {
+  const { date, connection, 'keep-alive': keepAlive, ...rest } = headers
+  void date, connection, keepAlive
+  return rest
+}
+
+test('IHTC-6-AC-6: HEAD mirrors GET status and every stable header and sends no body bytes', async (t) => {
   const app = await startApp(t)
   const { id } = await createTask(app, 'Head request')
   const paths = [`/api/tasks/${id}`, `/api/tasks/${id}?fields=title`, `/api/tasks/${id}?fields=owner`, '/api/tasks/nope']
   for (const path of paths) {
-    const get = await fetch(app, path)
-    const head = await fetch(app, path, 'HEAD')
+    const get = await raw(app, path, 'GET')
+    const head = await raw(app, path, 'HEAD')
     assert.equal(head.status, get.status, path)
-    for (const name of ['content-type', 'content-length']) {
-      assert.equal(head.headers.get(name), get.headers.get(name), `${path} ${name}`)
-    }
-    assert.equal(await head.text(), '')
-    await get.arrayBuffer()
+    assert.deepEqual(stable(head.headers), stable(get.headers), path)
+    assert.equal(head.bytes, 0, path)
+    assert.ok(get.bytes > 0, path)
   }
 })
 
-test('IHTC-6-AC-6: conditional headers keep the existing behavior', async (t) => {
+test('IHTC-6-AC-6: conditional headers behave the same with and without fields', async (t) => {
   const app = await startApp(t)
   const { id } = await createTask(app, 'Conditional')
-  const res = await globalThis.fetch(`http://127.0.0.1:${portOf(app)}/api/tasks/${id}?fields=id`, {
-    headers: { 'If-None-Match': '*', 'If-Modified-Since': new Date(Date.now() + 1e6).toUTCString() },
-  })
-  assert.equal(res.status, 200)
-  assert.equal(res.headers.get('etag'), null)
-  assert.deepEqual(await res.json(), { id })
+  const future = new Date(Date.now() + 1e6).toUTCString()
+  // Baseline Express behavior, independent of `fields`: no ETag, `*` matches, no Last-Modified to compare.
+  const conditions = [[{ 'If-None-Match': '*' }, 304], [{ 'If-Modified-Since': future }, 200], [{}, 200]]
+  for (const [headers, status] of /** @type {[Record<string, string>, number][]} */ (conditions)) {
+    const full = await raw(app, `/api/tasks/${id}`, 'GET', headers)
+    const selected = await raw(app, `/api/tasks/${id}?fields=id`, 'GET', headers)
+    const head = await raw(app, `/api/tasks/${id}?fields=id`, 'HEAD', headers)
+    assert.deepEqual([full.status, selected.status, head.status], [status, status, status])
+    assert.equal(selected.headers.etag, undefined)
+    assert.equal(full.headers.etag, undefined)
+  }
 })
 
-test('IHTC-6-AC-6: unexpected failures return a generic 500 with and without fields', async (t) => {
+test('IHTC-6-AC-3: other query parameters, however many, never hide an invalid fields value', async (t) => {
+  const app = await startApp(t)
+  const { id } = await createTask(app, 'Many params')
+  const noise = Array.from({ length: 1000 }, (_, i) => `p${i}=1`).join('&')
+  await assertJson(app, `/api/tasks/${id}?${noise}&fields=owner`, 400, INVALID)
+  await assertJson(app, `/api/tasks/${id}?fields=id&${noise}&fields=title`, 400, INVALID)
+  await assertJson(app, `/api/tasks/${id}?${noise}&fields=id`, 200, { id })
+})
+
+test('IHTC-6-AC-6: unexpected failures return a generic 500 for GET and HEAD, with and without fields', async (t) => {
   const store = createTaskStore()
   store.get = () => {
     throw Error('secret detail')
   }
   const app = await startApp(t, store)
   for (const path of ['/api/tasks/1', '/api/tasks/1?fields=title']) {
-    const res = await fetch(app, path)
-    assert.equal(res.status, 500)
-    assert.equal(await res.text(), '{"error":"Internal server error"}')
+    const get = await fetch(app, path)
+    assert.equal(get.status, 500)
+    assert.deepEqual(await get.json(), { error: 'Internal server error' })
+    const head = await raw(app, path, 'HEAD')
+    assert.equal(head.status, 500)
+    assert.equal(head.bytes, 0)
   }
 })

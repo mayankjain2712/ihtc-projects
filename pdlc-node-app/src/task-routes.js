@@ -2,12 +2,12 @@ import { StatusCodes } from 'http-status-codes'
 import pick from 'lodash/pick.js'
 import { HttpError, methodNotAllowed } from './errors.js'
 import { parseJsonBody } from './json-body.js'
+import { TASK_FIELDS } from './tasks.js'
 
 /** @typedef {import('./tasks.js').TaskStore} TaskStore */
 /** @typedef {import('express').RequestHandler<Record<string, string>>} ItemHandler */
 
 const MAX_PAGE_SIZE = 100
-const TASK_FIELDS = ['id', 'title', 'completed']
 const INVALID_FIELDS = 'Invalid fields parameter'
 // Avoid Express parameter decoding before PATCH validation on malformed escapes.
 const TASK_ITEM_PATH = /^\/api\/tasks\/(?:[^/]+)$/
