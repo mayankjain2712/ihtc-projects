@@ -58,3 +58,40 @@ test("a callback-like word in a title or option value does not hide later skip o
   assert.equal(proveCriterion(file(t("maps a => b")), AC1).verified, false);
   assert.equal(proveCriterion(file(t("plain").replace("skip: true", "skip: false")), AC1).verified, true);
 });
+
+test("header options are read by a lexer: functions, quoted keys, computed keys, spreads and variables", () => {
+  const t = (opts: string) => file(`test('${AC1}', ${opts}, () => {\n  assert.ok(x)\n})\n`);
+  const proven = (opts: string) => proveCriterion(t(opts), AC1).verified;
+  // the two outstanding defects
+  assert.equal(proven("{ onX: () => 1, skip: true }"), false, "function expression before skip");
+  assert.equal(proven("{ onX: function () { return 1 }, todo: true }"), false, "function keyword before todo");
+  assert.equal(proven("{ 'skip': true }"), false, "single-quoted key");
+  assert.equal(proven('{ "todo": "later" }'), false, "double-quoted key with a reason");
+  assert.equal(proven("{ ['skip']: true }"), false, "computed string key");
+  // ambiguity is never proof
+  assert.equal(proven("{ ...shared }"), false, "spread");
+  assert.equal(proven("{ [flag]: true }"), false, "computed key");
+  assert.equal(proven("{ skip: process.env.CI }"), false, "dynamic value");
+  assert.equal(proven("{ skip }"), false, "shorthand");
+  assert.equal(proven("opts"), false, "options passed by variable");
+  // clear, enabled headers still prove
+  assert.equal(proven("{ onX: () => 1, skip: false }"), true);
+  assert.equal(proven("{ 'skip': false, timeout: 5 }"), true);
+  assert.equal(proven("{ name: 'skip: true', note: \"todo: x\" }"), true, "skip text inside strings is not an option");
+  assert.equal(proven("{ timeout: `a${1}b` }"), true);
+  assert.equal(proven("5000"), true, "a numeric timeout");
+  assert.equal(proveCriterion(file(`test('${AC1}', async (t) => {\n  assert.ok(x)\n})\n`), AC1).verified, true);
+  assert.equal(proveCriterion(file(`test('${AC1}', function () {\n  assert.ok(x)\n})\n`), AC1).verified, true);
+  assert.equal(proveCriterion(file(`it.skip('${AC1}', () => {\n  assert.ok(x)\n})\n`), AC1).verified, false);
+  assert.equal(proveCriterion(file(`test('${AC1}', { skip: true,\n`), AC1).verified, false, "unterminated header");
+});
+
+test("escaped, numeric or unreadable option entries are ambiguous and never prove a criterion", () => {
+  const proven = (opts: string) => proveCriterion(file(`test('${AC1}', ${opts}, () => {\n  assert.ok(x)\n})\n`), AC1).verified;
+  assert.equal(proven("{ 'sk\\u0069p': true }"), false, "unicode-escaped key");
+  assert.equal(proven('{ "sk\\x69p": true }'), false, "hex-escaped key");
+  assert.equal(proven("{ 1: 2, skip: true }"), false, "numeric key");
+  assert.equal(proven("{ ?? }"), false, "unreadable entry");
+  assert.equal(proven("{ /* flaky */ skip: true }"), false, "a comment never hides the option");
+  assert.equal(proven("{ concurrency: 2, timeout: 100 }"), true, "plain options are fine");
+});
