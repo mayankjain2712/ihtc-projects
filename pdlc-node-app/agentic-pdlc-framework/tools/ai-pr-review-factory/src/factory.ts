@@ -124,15 +124,12 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
     ? {...loaded,gate:{...loaded.gate,requiredChecks:options.config.requiredChecks}} : loaded;
   const config:Config={...baseConfig,requiredChecks:policy.gate.requiredChecks};
   const sleep=options.sleep ?? realSleep;
-  // Head files are untrusted, read-only data: scanned as text for test proof and context, never executed.
+  // Only a revision-bound reader can supply head test evidence.
+  input={...input,headTests:undefined};
   // Readers must be bound to the commits they claim: the head to the reviewed revision, the base to the one CI reported.
   const unbound=options.headReader && options.headReader.rev!==input.revision ? "Head reader is bound to "+(options.headReader.rev ?? "no commit")+", not to reviewed revision "+input.revision
     : options.reader?.rev && input.ci?.base && options.reader.rev!==input.ci.base ? "Base reader is bound to "+options.reader.rev+", not to the base "+input.ci.base+" in the CI evidence" : "";
-  if (unbound) {
-    input={...input,integrityError:input.integrityError ?? unbound};
-  } else {
-    input={...input,headTests:options.headReader ? readHeadTests(input,policy,options.headReader) : undefined};
-  }
+  if (unbound) input.integrityError=input.integrityError || unbound;
   if (input.integrityError) return integrityReport(input,config,policy,options);
   validate(input,config);
   const provider=options.provider;
@@ -142,6 +139,8 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
   const contract=await read(new URL("../skills/review-contract.md",import.meta.url)) + format;
   const prompts=Object.fromEntries(await Promise.all(config.agents.map(async a=>[a,await read(new URL("../agents/"+a+".md",import.meta.url))+"\n"+contract])));
   const {packets,bytes,fullBytes,plannedBytes,baselineBytes}=buildPackets(input,config,!!provider.compact);
+  // Full test files are for proof only, outside the serialized PR and provider packets.
+  if (options.headReader) input.headTests=readHeadTests(input,policy,options.headReader);
   const cacheKey=ledgerKey(input.revision,options.reader?.rev ?? input.ci?.base,policy);
   const ledger=newLedger(input.revision,cacheKey);
   if (cacheUsable(options.evidenceCache,cacheKey)) ledger.items.push(...options.evidenceCache.items.filter(i=>i.round===0));
