@@ -35,23 +35,24 @@ const head = (rows: string[], b: Block) => rows.slice(b.start, Math.min(b.end, b
 const norm = (l: string) => stripComments(l).trim();
 
 /** `added` holds the normalized lines this PR added; the id must be on one of them, inside the same enabled test. */
-function leafResults(file: string, text: string, id: string, added?: Set<string>) {
+function leafResults(file: string, text: string, id: string, added?: Set<string>, byLine = false) {
   const rows = stripComments(text).split("\n"), all = blocks(rows);
   const inside = (a: Block, b: Block) => a !== b && a.start >= b.start && a.end <= b.end;
   return all.filter(b => !all.some(o => inside(o, b))).map(leaf => {
     const chain = all.filter(b => b === leaf || inside(leaf, b));
     const body = rows.slice(leaf.start, leaf.end);
-    const lines = [...chain.map(b => b.header), ...body].filter(l => names(l, id));
-    const bound = !added || lines.some(l => added.has(file + "\0" + l.trim()));
+    const at = [...chain.map(b => [b.start, b.header] as const), ...body.map((l, i) => [leaf.start + i, l] as const)].filter(([, l]) => names(l, id));
+    // Head files have exact positions: the added line must be at that line number, not merely have the same text.
+    const bound = !added || at.some(([i, l]) => added.has(file + "\0" + (byLine ? i + 1 : l.trim())));
     return { skipped: chain.some(b => SKIPPED.test(head(rows, b))) || RUNTIME_SKIP.test(stripStrings(body.join("\n"))),
-      mentions: lines.length > 0 && bound, asserts: ASSERTION.test(stripStrings(body.join("\n"))) };
+      mentions: at.length > 0 && bound, asserts: ASSERTION.test(stripStrings(body.join("\n"))) };
   });
 }
 
 /** `addedLines` are this PR's added lines with their file, so an identical line elsewhere can never stand in for them. */
-export function proveCriterion(files: SourceFile[], id: string, addedLines?: { file: string; text: string }[]): Proof {
-  const added = addedLines ? new Set(addedLines.map(l => l.file + "\0" + norm(l.text))) : undefined;
-  const found = files.flatMap(f => leafResults(f.file, f.text, id, added)).filter(l => l.mentions);
+export function proveCriterion(files: SourceFile[], id: string, addedLines?: { file: string; text: string; line?: number }[], byLine = false): Proof {
+  const added = addedLines ? new Set(addedLines.map(l => l.file + "\0" + (byLine ? l.line : norm(l.text)))) : undefined;
+  const found = files.flatMap(f => leafResults(f.file, f.text, id, added, byLine)).filter(l => l.mentions);
   if (!found.length) return { verified: false, reason: (added ? "no enabled test block with an added line naming " : "no test names ") + id };
   const live = found.filter(l => !l.skipped);
   if (!live.length) return { verified: false, reason: "every test for " + id + " is skipped" };
