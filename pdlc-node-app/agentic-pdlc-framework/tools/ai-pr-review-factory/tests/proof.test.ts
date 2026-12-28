@@ -43,3 +43,11 @@ test("an added line in another file cannot certify an identical unchanged line",
   assert.equal(proveCriterion(file(text), AC1, elsewhere).verified, false);
   assert.equal(proveCriterion(file(text), AC1, [{ file: "tests/a.test.js", text: elsewhere[0].text }]).verified, true);
 });
+
+test("skip options after the fourth header line and childless describe blocks do not count", () => {
+  const long = `test('${AC1}', {\n  timeout: 1,\n  concurrency: 1,\n  retries: 0,\n  todo: false,\n  skip: true }, () => {\n  assert.ok(x)\n})\n`;
+  assert.equal(proveCriterion(file(long), AC1).verified, false, "skip on the sixth header line");
+  assert.equal(proveCriterion(file(long.replace("skip: true", "skip: false")), AC1).verified, true);
+  assert.equal(proveCriterion(file(`describe('${AC1}', () => {\n  assert.ok(x)\n})\n`), AC1).verified, false, "childless describe");
+  assert.equal(proveCriterion(file(`describe('${AC1}', () => {\n  it('works', () => {\n    assert.ok(x)\n  })\n})\n`), AC1).verified, true, "describe with a test child");
+});
