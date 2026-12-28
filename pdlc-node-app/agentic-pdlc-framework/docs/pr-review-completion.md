@@ -253,11 +253,20 @@ Merge #10 and #11 after human review, tell me, then I open PR 2, PR 3 and PR 4 i
 | Reusability | Implemented | policy file, `--policy`, provider interface |
 | Evaluation and testing | Local complete, live pending | sections 7 and 9 |
 
-## Open edge cases in the acceptance scan (found by the review of PR 3)
+## Review of PR 4: five reported blockers
 
-Both let a deliberately written disabled test header count as proof. Both are in `proof.ts` `head()`/`SKIPPED`, a text heuristic.
+Each has a reproduction in `tests/runtime-defects.test.ts`.
 
-- A function expression in an earlier option (`{ onX: () => 1, skip: true }`) ends the header scan before `skip`.
-- A quoted key (`'skip': true`) is not recognized as a skip option.
+| # | Finding | Result | Resolution |
+|---|---|---|---|
+| 1 | Caller-supplied head test text accepted as evidence | Confirmed. A crafted input file could carry `headTests`. Not reachable from a PR in the workflow (`github-mcp.mjs` never emits it), but the runtime trusted it. | `review()` keeps `headTests` only when it read them from the head reader (bound to the reviewed revision). |
+| 2 | Evidence cache bound to the head SHA only | Confirmed as hardening. A stale or foreign cache could feed old context to reviewers. It cannot prove acceptance criteria. | The ledger carries a key (head, base commit, policy) and a digest of its items. A cache is reused only if both match. |
+| 3 | Loop starts on non-technical gaps but retrieves for technical ones | False positive. Both places filter `class !== "TECHNICAL"`. | Probe added, no code change. |
+| 4 | A re-run replaces earlier gaps | Confirmed. A gap the re-run was not asked about could vanish if the model did not repeat it. | A re-run keeps every earlier gap it was not shown evidence for. |
+| 5 | The final allowed call completes the review without a budget signal | False positive. Open gaps stay open, the next round reports the stop, and missing mandatory evidence is INCOMPLETE however the budget ends. | Two probes added, no code change. |
 
-Planned fix: scan the header with a small tokenizer instead of regexes. Not fixed yet; execution proof stays per CI suite, not per test.
+## Test header scan
+
+The two earlier open cases are fixed: a function expression before `skip`/`todo`, and quoted or computed `skip`/`todo` keys. `src/header.ts` reads the call arguments with a small lexer (strings, templates, brackets) instead of regexes. Spreads, computed keys, dynamic values, shorthand and options passed by variable are ambiguous and count as skipped, so the criterion stays unproven (INCOMPLETE).
+
+Remaining limitations: the scan is still static (it never runs the test), a callback that is not an inline function (`test('x', handler)`) is ambiguous and unproven, and execution proof is per CI suite, not per individual test.
