@@ -303,3 +303,13 @@ Cost configuration: `maxObservedCostUsd` (0.50) lives only in `factory.config.js
 | Architecture and testing failed: evidence does not match the added line | Replayed (E5) | The old gate counts the rejection as a failed review. Valid BLOCKERs are kept, bounded retries run, and a required agent that never completes cannot give PASS. |
 
 The invariants table in `tests/runtime-extra.test.ts` covers: valid blockers always FAIL, including after rejected neighbours, duplicates and budget ends; missing CI, a wrong head or base reader, partial completion and cost stops are never PASS.
+
+## Follow-up technical debt (not part of this PR)
+
+| Item | Detail | Impact |
+|---|---|---|
+| HTTP 200 error-body status handling | `provider.ts` throws `ProviderRejected` without a status for an HTTP 200 body that carries `error`. A 401/402/403 code in the body is not treated as fatal, so all 14 calls can be spent on unbilled rejections (HTTP status 401/402/403 stops after one call). | Wasted requests, bounded by the call budget. Never a PASS: every agent fails and the gate is INCOMPLETE. |
+| Error-response usage accounting | Usage inside an error body is dropped because the error is assumed unbilled. | Cost under-count only if a provider bills a request and reports it in an error body. Not seen in live runs. |
+| Architecture agent citation reliability | Under `openrouter/auto` the architecture agent sometimes quotes evidence that does not match the added line. The agent then counts as failed (INCOMPLETE, or FAIL if it also reported a valid blocker). | Operational noise. Seen in three live runs. Candidate fix: a correction request like the testing agent's. |
+
+Verified offline (mocked `fetch`, no paid calls): none of these can produce PASS or PASS_WITH_WARNINGS, and normal replies preserve usage.
