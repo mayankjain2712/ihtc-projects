@@ -113,7 +113,7 @@ Edit factory.config.json (or pass --config your-policy.json):
 - agents: select a subset of the six agent roles.
 - maxInputBytes: limit serialized user input, not exact tokens.
 - Set the per-call output limit in OPENROUTER_MAX_TOKENS. Live reviews require a positive integer even with --config. Mock reviews need no environment settings.
-- maxCalls: total provider calls per run, persisted before calls.
+- maxCalls: total provider calls per run, persisted before calls (14: six reviews, two retries each, plus evidence re-runs).
 - maxObservedCostUsd: stop before a new call when accumulated known cost reaches this threshold. A single request may exceed it; unknown usage stops future calls. This is NOT an absolute spending cap. Use an OpenRouter key with a provider-side limit as additional protection.
 - OPENROUTER_TIMEOUT_MS is required for live reviews. Set it in the environment in milliseconds per request (1 to 2147483647).
 - requiredChecks: names of trusted CI results that must be PASS.
@@ -122,7 +122,7 @@ OpenRouter response usage is recorded from provider-reported input/output tokens
 
 ### Testing citation correction
 
-The default six-call policy reserves every call for a mandatory review. To permit one extra testing citation correction, set `maxCalls` to 7 in a custom policy. The factory considers this only after all primary reviews, with known usage and enough remaining input, output and request budget, below the observed cost threshold. The retry must return every rejected finding in order with the same rule, message and severity and valid evidence. It cannot remove a prior blocker or gap. Reports record correction usage separately and include it in totals. Rejected model content is kept in memory only, so resuming a checkpoint never replays a missed or interrupted correction.
+The six mandatory reviews reserve one call each for a mandatory review. To permit one extra testing citation correction, set `maxCalls` to 7 in a custom policy. The factory considers this only after all primary reviews, with known usage and enough remaining input, output and request budget, below the observed cost threshold. The retry must return every rejected finding in order with the same rule, message and severity and valid evidence. It cannot remove a prior blocker or gap. Reports record correction usage separately and include it in totals. Rejected model content is kept in memory only, so resuming a checkpoint never replays a missed or interrupted correction.
 
 ## Pluggable integration
 
@@ -143,13 +143,32 @@ if (result.gate.status !== "PASS") {
   // Hold the downstream workflow for review.
 }
 ```
-Implement the Provider interface in src/types.ts to support other model services. GitHub, GitLab, Bitbucket or Jira adapters can create the same ReviewInput without changing core review logic. CLI exit status: 0 PASS, 1 FAIL, 2 INCOMPLETE or execution error. A host can parse report.json rather than terminal output.
+Implement the Provider interface in src/types.ts to support other model services. GitHub, GitLab, Bitbucket or Jira adapters can create the same ReviewInput without changing core review logic. CLI exit status: 0 PASS or PASS_WITH_WARNINGS, 1 FAIL, 2 INCOMPLETE or execution error. A host can parse report.json rather than terminal output.
 
 ## Quality gate
 
-- FAIL: an accepted BLOCKER finding or a failed required CI check.
-- INCOMPLETE: missing/failed agent, missing usage, unverified requirements or other reported gaps, missing mandatory CI evidence, mock mode, or cost threshold reached.
-- PASS: all configured agents complete, no blocker, no unresolved gaps, required checks PASS. This is only a recommendation within the provided scope, not formal proof. A human must assess findings, severity, and readiness.
+Precedence: FAIL > INCOMPLETE > PASS_WITH_WARNINGS > PASS. Full design, policy keys and reporting are in [docs/quality-gate.md](../../docs/quality-gate.md).
+
+| Status | Exit | When |
+|---|---|---|
+| FAIL | 1 | confirmed BLOCKER, critical security violation, or a failed mandatory CI check |
+| INCOMPLETE | 2 | required agent failed after retries, mandatory evidence missing or unverified, CI pending or unavailable, incomplete diff or SHA mismatch, mock or stale review |
+| PASS_WITH_WARNINGS | 0 | no blockers, mandatory CI passed, every agent completed, mandatory evidence verified, only advisory findings or gaps remain |
+| PASS | 0 | nothing unresolved |
+
+Reviewer "gaps" are classified by trusted policy, not by the model: MANDATORY (blocks), ADVISORY, INFORMATIONAL and TECHNICAL. Only acceptance criteria and the mandatory evidence listed in `policy.yaml` can block. A model cannot downgrade a mandatory item or invent a blocking one. INCOMPLETE is never converted to PASS: a gap only stops blocking when deterministic evidence resolves it.
+
+New components (all in `src/`, no npm dependencies):
+- `policy.yaml` / `policy.ts` / `yaml-lite.ts`: externalised policy, loaded from the trusted base checkout. A PR cannot weaken its own gate. `aiMayApprove` and `aiMayMerge` can never be true.
+- `collector.ts`: read-only context from the trusted base commit (base version of changed files, route registrations, app config, imported dependencies, related tests, standards, acceptance criteria) within byte and file budgets.
+- `gaps.ts` / `gate.ts`: deduplication, classification, mandatory-evidence verifiers and the pure `evaluate()` decision.
+- `reliability.ts`: bounded retries with exponential backoff.
+
+Evidence resolution loop: after the first review, each open gap triggers targeted retrieval. Only the agents that asked are re-run, at most 2 extra rounds, stopping early when no new evidence exists. Findings from earlier passes are kept, and a failed re-run never replaces a completed review. The ledger (path, sha256, round, who has seen it) is stored in the checkpoint and reused for the same revision via `--evidence-cache`.
+
+Reliability: empty, truncated or invalid responses and HTTP rejections are retried twice with 1s/2s backoff. Timeouts and unknown billing are not retried (fail closed). One call per not-yet-run agent stays reserved, so retries cannot starve later reviews. `maxCalls` is 14. See docs/quality-gate.md for the call budget, acceptance criterion proof and approval profiles.
+
+CLI additions: `--policy <yaml>`, `--repo <dir> --base <sha>` (read-only base context), `--head <sha>` (untrusted head files as read-only data), `--expected-revision <sha>`, `--evidence-cache <json>`. A review report includes `evidence` (sources, rounds), `humanApproval`, per-agent `attempts`, and token and cost totals.
 
 Exact evidence validation verifies a line exists, not that the model's interpretation is correct. Existing CI results are received from the caller and are not independently authenticated here. In production, connect only a trusted CI integration tied to the exact commit and enforce the gate externally.
 
