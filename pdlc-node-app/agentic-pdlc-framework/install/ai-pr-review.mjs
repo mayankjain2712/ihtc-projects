@@ -38,7 +38,8 @@ const rendered = Buffer.from(readFileSync(template,'utf8').replaceAll('__APP_DIR
 const runtime = [
   'package.json','factory.config.json','.gitignore','skills/review-contract.md',
   ...['architecture','code','performance','requirements','security','testing'].map(a=>'agents/'+a+'.md'),
-  ...['cli.ts','ci-checks.mjs','diff.ts','factory.ts','github-mcp.mjs','provider.ts','types.ts','validation.ts'].map(f=>'src/'+f)
+  'policy.yaml',
+  ...['cli.ts','ci-checks.mjs','collector.ts','context.ts','diff.ts','evidence.mjs','factory.ts','gaps.ts','gate.ts','github-mcp.mjs','header.ts','policy.ts','proof.ts','provider.ts','reliability.ts','types.ts','validation.ts','yaml-lite.ts'].map(f=>'src/'+f)
 ].map(file=>tool+file)
 for (const path of ['.github',dirname(workflow),workflow]) {
   if (lstatSync(path,{throwIfNoEntry:false})?.isSymbolicLink()) throw Error('Refusing symlink: '+path)
