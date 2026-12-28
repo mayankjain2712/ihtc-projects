@@ -7,7 +7,11 @@ const HEADER = /^\s*(?:x?(?:it|test|describe)|(?:it|test|describe)\.\w+)\s*\(/;
 const SKIPPED = /^\s*(?:x(?:it|test|describe)\b|(?:it|test|describe)\.(?:skip|todo)\b)|\{[^}]*\b(?:skip|todo)\s*:\s*(?!false)[^}]*\}/;
 const ASSERTION = /\b(?:assert(?:\.\w+)?|expect|should)\s*[.(]|\bt\.(?:assert|equal|ok|deepEqual|throws|is|not)\w*\s*\(/;
 
-const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+/** Comments become blanks of equal length, so layout survives but commented-out tests and ids vanish. */
+const blank = (m: string) => m.replace(/[^\n]/g, " ");
+const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, blank).replace(/(^|[^:"'`\\])(\/\/.*)$/gm, (_, pre, c) => pre + blank(c));
+/** The id as a whole token, so AC-10 never proves AC-1. */
+const names = (text: string, id: string) => new RegExp("(?<![\\w-])" + id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?!\\w)").test(text);
 
 type Block = { start: number; end: number; header: string };
 const indent = (l: string) => l.length - l.trimStart().length;
@@ -24,12 +28,12 @@ function blocks(rows: string[]): Block[] {
 }
 
 function leafResults(text: string, id: string) {
-  const rows = text.split("\n"), all = blocks(rows);
+  const rows = stripComments(text).split("\n"), all = blocks(rows);
   const inside = (a: Block, b: Block) => a !== b && a.start >= b.start && a.end <= b.end;
   return all.filter(b => !all.some(o => inside(o, b))).map(leaf => {
     const chain = all.filter(b => b === leaf || inside(leaf, b));
     const body = rows.slice(leaf.start, leaf.end).join("\n");
-    return { skipped: chain.some(b => SKIPPED.test(b.header)), mentions: chain.some(b => b.header.includes(id)) || body.includes(id), asserts: ASSERTION.test(stripComments(body)) };
+    return { skipped: chain.some(b => SKIPPED.test(b.header)), mentions: chain.some(b => names(b.header, id)) || names(body, id), asserts: ASSERTION.test(body) };
   });
 }
 
