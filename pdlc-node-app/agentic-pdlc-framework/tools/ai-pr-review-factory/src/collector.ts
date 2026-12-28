@@ -53,8 +53,9 @@ export function gitReader(repo: string, rev: string, maxFileBytes = 200_000): Re
   };
 }
 
-export function memoryReader(files: Record<string, string>): RepoReader {
+export function memoryReader(files: Record<string, string>, rev?: string): RepoReader {
   return {
+    rev,
     read: path => Object.hasOwn(files, path) ? files[path] : null,
     list: () => Object.keys(files),
     grep: (term, dirs) => Object.keys(files).filter(p => dirs.some(d => p.startsWith(d + "/")) && files[p].includes(term))
