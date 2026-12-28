@@ -17,6 +17,8 @@ jobs:
     name: PDLC live AI review
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      PDLC_APP_DIR: 'pdlc-node-app/'
     defaults:
       run:
         working-directory: pdlc-node-app/agentic-pdlc-framework/tools/ai-pr-review-factory
@@ -33,6 +35,10 @@ jobs:
           if [[ -f "$tool/github-mcp.mjs" && -f "$tool/cli.ts" && -f "$tool/ci-checks.mjs" ]]; then
             echo "trusted=true" >> "$GITHUB_OUTPUT"
           fi
+          # Quality-gate runtime (policy, context collector, evidence loop) exists on the base branch.
+          if [[ -f "$tool/gate.ts" && -f "$tool/collector.ts" && -f "$tool/../policy.yaml" ]]; then
+            echo "quality=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Bootstrap first PR with mock review only
         if: steps.runtime.outputs.trusted != 'true'
         uses: actions/checkout@v4
@@ -46,6 +52,23 @@ jobs:
         env:
           GITHUB_PERSONAL_ACCESS_TOKEN: ${{ github.token }}
         run: node src/github-mcp.mjs
+      # Head objects are fetched as inert git data. Nothing from the head is checked out, installed or run.
+      - name: Fetch head commit objects (read-only data)
+        id: head
+        if: steps.runtime.outputs.quality == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          if git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags --depth=1 --no-write-fetch-head origin "$EXPECTED_HEAD"; then
+            echo "fetched=true" >> "$GITHUB_OUTPUT"
+            echo "status=fetched" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Head commit objects could not be fetched. Optional context is skipped; evidence that needs head files will be INCOMPLETE."
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+          fi
       - name: Verify CI results for this head
         if: steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
         env:
@@ -65,25 +88,29 @@ jobs:
           const config = JSON.parse(readFileSync(file, 'utf8'))
           if (Object.hasOwn(config, 'timeoutMs')) {
             const timeout = process.env.OPENROUTER_TIMEOUT_MS?.trim()
-            if (!timeout || !/^[1-9]\d*$/.test(timeout) || Number(timeout) > 2 ** 31 - 1) {
+            if (timeout && (!/^[1-9]\d*$/.test(timeout) || Number(timeout) > 2 ** 31 - 1)) {
               throw Error('Invalid OPENROUTER_TIMEOUT_MS')
             }
-            config.timeoutMs = Number(timeout)
+            if (timeout) config.timeoutMs = Number(timeout)
           }
           if (Object.hasOwn(config, 'maxOutputTokens')) {
             const limit = process.env.OPENROUTER_MAX_TOKENS?.trim()
-            if (!limit || !/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit))) {
-              throw Error('Set OPENROUTER_MAX_TOKENS to a positive integer')
+            if (limit && (!/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit)))) {
+              throw Error('OPENROUTER_MAX_TOKENS must be a positive integer')
             }
-            config.maxOutputTokens = Number(limit)
+            if (limit) config.maxOutputTokens = Number(limit)
           }
           // Dependency changes add large lockfile diffs. Review them in full.
-          config.maxInputBytes = Math.max(config.maxInputBytes, 120000)
+          config.maxInputBytes = Math.max(Number.isFinite(config.maxInputBytes) ? config.maxInputBytes : 0, 120000)
           writeFileSync(file, JSON.stringify(config))
           JS
       - name: Run review and record verdict
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          QUALITY: ${{ steps.runtime.outputs.quality }}
+          HEAD_FETCHED: ${{ steps.head.outputs.fetched }}
+          HEAD_STATUS: ${{ steps.head.outputs.status }}
           LIVE: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
           OPENROUTER_API_KEY: ${{ steps.runtime.outputs.trusted == 'true' && vars.AI_PR_REVIEW_LIVE == 'true' && github.event.pull_request.head.repo.full_name == github.repository && secrets.OPENROUTER_API_KEY || '' }}
           OPENROUTER_TIMEOUT_MS: ${{ vars.OPENROUTER_TIMEOUT_MS }}
@@ -93,18 +120,28 @@ jobs:
         run: |
           mode=mock
           if [[ "$LIVE" == true ]]; then mode=live; fi
-          node src/cli.ts --input "$RUNNER_TEMP/input.json" "--$mode" --out runs/review || test -s runs/review/report.json
+          extra=()
+          # Trusted base policy, read-only base-commit context and revision binding.
+          if [[ "$QUALITY" == true ]]; then
+            extra=(--policy policy.yaml --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --expected-revision "$EXPECTED_HEAD")
+            if [[ "$HEAD_FETCHED" == true ]]; then extra+=(--head "$EXPECTED_HEAD"); fi
+            extra+=(--head-status "${HEAD_STATUS:-not-attempted}")
+          fi
+          node src/cli.ts --input "$RUNNER_TEMP/input.json" "--$mode" --out runs/review "${extra[@]}" || test -s runs/review/report.json
           test -s runs/review/report.json || exit 2
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs'
           import report from './runs/review/report.json' with { type: 'json' }
           const { status, blockers, warnings, gaps } = report.gate
+          const why = (report.gate.reasons ?? []).map(r => `- ${r}`).join('\n')
           appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-            `## PR review (${report.provider}) — ${status}\n\n${blockers} blockers, ${warnings} warnings, ${gaps.length} gaps. See the report artifact. INCOMPLETE is not approval.\n`)
-          const eligible = report.provider === 'openrouter' && status === 'PASS' &&
+            `## PR review (${report.provider}) — ${status}\n\n${blockers} blockers, ${warnings} warnings, ${gaps.length} open gaps. See the report artifact. This is not approval.\n\n${why}\n\nHead fetch: ${report.evidence?.headFetch?.status ?? 'unknown'} (${report.evidence?.headFetch?.detail ?? 'not reported'})\n`)
+          const ok = status === 'PASS' || status === 'PASS_WITH_WARNINGS'
+          const eligible = report.provider === 'openrouter' && ok &&
             report.revision === process.env.EXPECTED_HEAD && report.agents.every(a => a.status === 'COMPLETE')
+          const approvals = report.humanApproval?.minimumApprovals ?? 1
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, eligible
-            ? '\nAwaiting independent human review. No automatic merge.\n'
+            ? (approvals > 0 ? '\nAwaiting independent human review. No automatic merge.\n' : '\nManual merge only (DEMO profile: no approval count). No automatic merge.\n')
             : '\nMerge blocked. Resolve findings or missing evidence and rerun.\n')
           if (status === 'FAIL') process.exitCode = 1
           else if (!eligible) process.exitCode = 2

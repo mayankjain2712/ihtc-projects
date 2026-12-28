@@ -66,7 +66,7 @@ test("one budgeted correction follows all mandatory reviews and is counted on re
   const options={provider,runDir:await temp(),config:{...policy,maxCalls:7}};
   const report=await review(input,options);
   assert.deepEqual(calls,[...policy.agents,"testing"]);
-  assert.equal(report.gate.status,"PASS");
+  assert.equal(report.gate.status,"PASS_WITH_WARNINGS");
   assert.equal(report.gate.findings.length,2);
   assert.equal(report.telemetry.calls,7);
   assert.equal(report.telemetry.outputTokens,35);
