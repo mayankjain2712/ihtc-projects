@@ -27,10 +27,10 @@ Serialized input is `JSON.stringify` of the review input (diff, PR body, CI meta
 | Order | Branch | PR | Contents | Input size | Depends on |
 |---|---|---|---|---|---|
 | 0 | `split/1-pr5-install-fixes` | #10 | install template sync, app-dir validation, CODEOWNERS | 25,008 B | none |
-| 1 | `split/2-quality-gate-core` | #11 | policy, gaps, proof, gate, retries | see PR | none |
+| 1 | `split/2-quality-gate-core` | #11 | policy, gaps, proof, gate, retries | about 80 KB | none |
 | 2 | `split/3-context-collector` | pending | read-only context collector, test helpers | about 20 KB | #11 merged |
-| 3 | `split/4-wire-quality-gate` | pending | runtime wiring, CLI flags, evidence loop, failure tests | about 85 KB | PR 2 merged |
-| 4 | `split/5-workflow-ruleset-docs` | pending | workflow, rulesets, approval profiles, docs | about 50 KB | #10 and PR 3 merged |
+| 3 | `split/4-wire-quality-gate` | pending | runtime wiring, CLI flags, evidence loop, failure tests | about 92 KB (keep the PR body short) | PR 2 merged |
+| 4 | `split/5-workflow-ruleset-docs` | pending | workflow, rulesets, approval profiles, docs | about 70 KB | #10 and PR 3 merged |
 
 Merge order: #10 and #11 in any order, then PR 2, PR 3, PR 4.
 
@@ -52,7 +52,7 @@ No confirmed defects, so PR #10 is unchanged.
 
 ## 4. PR #11 triage (quality gate core)
 
-Three live reviews ran: run 1 (8 blockers), run 2 (13), run 3 (14, final head `841cb11`). Findings repeat across agents, so they are deduplicated below. Line numbers are from the reviewed heads. After the fixes in this section a fourth review is run once.
+Four live reviews ran: run 1 (8 blockers), run 2 (13), run 3 (14), run 4 (16, head `dd23e73`; one agent hit the cost threshold). Findings repeat across agents, so they are deduplicated below. Line numbers are from the reviewed heads. Run 4 contained one new genuine item (added-line location), fixed below. The rest repeats the documented limitations. Review iteration on this PR stops here: further runs would only re-report those limitations.
 
 ### Genuine defects (fixed)
 
@@ -61,6 +61,7 @@ Three live reviews ran: run 1 (8 blockers), run 2 (13), run 3 (14, final head `8
 | `AC-10` proves `AC-1` (code, security) | proof.ts:32 | substring `includes` | run 1 | whole-token match | proof.test "whole-token match" |
 | Commented-out test counts (code, requirements) | proof.ts:27 | blocks parsed before comments were removed | run 1 | comments blanked first | proof.test "block or line comments" |
 | Unchanged head test satisfies "added line" policy (code, requirements, architecture) | gaps.ts:93 | head files replaced the diff as proof source | run 2 | id must be on an added line inside the same enabled test | quality-gate "unchanged head test" |
+| An added line in one file certifies an identical unchanged line in another (code, testing, requirements) | proof.ts:45, gaps.ts:135 | added lines compared by text only | run 4 | added lines are matched by file and text | proof.test "added line in another file" |
 | Id and assertion can come from different blocks (code, architecture, testing) | gaps.ts:122 | two independent checks | run 3 | one block check: id line is added, test enabled, assertion in the same block | proof.test "same enabled test block" |
 | Assertion text inside strings, `t.skip()`, continuation-line skip, `{skip:false}` misread (security, requirements) | proof.ts:7,32,36 | regex scan on raw text | runs 1 to 3 | strings stripped before assertion check, runtime skip, header window, lookahead fix | proof.test "assertion-shaped strings" |
 | Bare check states reach PASS, ids 0 or negative accepted, coverage not required without CI (all agents) | gaps.ts:64,73,87 | caller-supplied states trusted | runs 1 to 3 | `gate.requireCiEvidence` (default true): trusted CI reader evidence with positive ids, bound revision, and coverage is required | quality-gate "CI evidence must come from the trusted CI reader" |
@@ -78,6 +79,8 @@ Three live reviews ran: run 1 (8 blockers), run 2 (13), run 3 (14, final head `8
 
 | Finding | Why it is not a defect of this change |
 |---|---|
+| CI states and revision are "caller supplied" with no provenance (all agents, run 4: 6 blockers) | The gate is a pure function over `ReviewInput`. The trust boundary is upstream: `ci` is produced only by `ci-checks.mjs` in the trusted base workflow from the GitHub API (check-run ids and head SHA), and the CLI refuses a live GitHub run without it. The gate now requires that evidence (positive ids, bound revision, coverage) and no longer accepts bare states. Authenticating `ReviewInput` itself would need signing, a new feature. |
+| Diff-only proof can miss an enclosing skipped suite (run 4) | When head files are not fetched, proof falls back to the added lines. The workflow always fetches head files for live same-repo PRs and records the status; a failed fetch makes acceptance evidence INCOMPLETE. The fallback is only used outside that path. |
 | A passing `tests` job does not prove the specific test ran (all agents, 5 blockers) | Needs per-test result attestation from CI (test reports bound to the head), which is a new feature. The gate binds the suite result to the head SHA, requires an enabled asserting test and requires the CI job id. Stated in the docs and in "Known limitations". |
 | Coverage scope is not checked against policy files | Thresholds come from CI evidence for this head; scope validation is an enhancement. |
 | Text scan cannot prove an assertion is meaningful | Static scan is a floor; reviewer agents and humans judge quality. |
