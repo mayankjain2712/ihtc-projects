@@ -1,3 +1,4 @@
+import process from 'node:process'
 const ADMIN_PASSWORD = 'changeme123'
 
 /** @param {string} user @param {string} password */
