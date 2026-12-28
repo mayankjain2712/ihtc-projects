@@ -1,4 +1,5 @@
 import { StatusCodes } from 'http-status-codes'
+import pick from 'lodash/pick.js'
 import { HttpError, methodNotAllowed } from './errors.js'
 import { parseJsonBody } from './json-body.js'
 
@@ -6,6 +7,8 @@ import { parseJsonBody } from './json-body.js'
 /** @typedef {import('express').RequestHandler<Record<string, string>>} ItemHandler */
 
 const MAX_PAGE_SIZE = 100
+const TASK_FIELDS = ['id', 'title', 'completed']
+const INVALID_FIELDS = 'Invalid fields parameter'
 // Avoid Express parameter decoding before PATCH validation on malformed escapes.
 const TASK_ITEM_PATH = /^\/api\/tasks\/(?:[^/]+)$/
 const TASK_PREFIX_LENGTH = '/api/tasks/'.length
@@ -61,10 +64,29 @@ function createTask(store) {
   }
 }
 
+/** @param {string[]} names */
+function areValidFields(names) {
+  return names.every((name) => TASK_FIELDS.includes(name)) && new Set(names).size === names.length
+}
+
+/**
+ * Parses the optional `fields` query value into allow-listed names.
+ * A repeated parameter arrives as an array and is rejected.
+ * @param {unknown} raw @returns {string[] | null} null when the parameter is absent
+ */
+function parseFields(raw) {
+  if (raw === undefined) return null
+  const names = typeof raw === 'string' ? raw.split(',').map((name) => name.trim()) : ['']
+  if (areValidFields(names)) return names
+  throw new HttpError(StatusCodes.BAD_REQUEST, INVALID_FIELDS)
+}
+
 /** @param {TaskStore} store @returns {ItemHandler} */
 function getTask(store) {
   return (req, res) => {
-    res.json(requireTask(store.get(taskIdFromPath(req.path))))
+    const fields = parseFields(req.query.fields)
+    const task = requireTask(store.get(taskIdFromPath(req.path)))
+    res.json(fields ? pick(task, fields) : task)
   }
 }
 

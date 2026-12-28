@@ -18,3 +18,14 @@ test('IHTC-4-AC-11: README documents the PATCH example and every error response'
   assert.match(readme, /`500 Internal Server Error`: `{"error": "Internal server error"}`/)
   assert.match(readme, /`507 Insufficient Storage`: `{"error": "Task store capacity reached"}`/)
 })
+
+test('IHTC-6: README documents fields selection with curl examples, field names and errors', async () => {
+  const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8')
+  const section = readme.split('### Example: `GET /api/tasks/:id?fields=`')[1].split('### Validation')[0]
+  assert.match(section, /curl 'http:\/\/127\.0\.0\.1:3000\/api\/tasks\/1\?fields=title,completed'/)
+  assert.match(section, /`id`, `title` and `completed`/)
+  assert.match(section, /case-sensitive/)
+  assert.match(section, /Without it the full task is returned/)
+  assert.match(section, /`400 Bad Request`: `{"error": "Invalid fields parameter"}`/)
+  assert.match(section, /before the task lookup/)
+})
