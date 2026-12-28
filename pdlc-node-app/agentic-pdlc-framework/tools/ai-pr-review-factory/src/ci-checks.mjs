@@ -2,7 +2,7 @@ import { writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { coverageEvidence, baseSources } from './evidence.mjs'
+import { appDir, coverageEvidence, baseSources } from './evidence.mjs'
 
 const required = ['tests','lint','sast']
 export function evidence(runs, sha, names) {
@@ -19,6 +19,7 @@ export function evidence(runs, sha, names) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const app = appDir()
   const file = join(process.env.RUNNER_TEMP,'input.json')
   const input = JSON.parse(readFileSync(file,'utf8'))
   const names = JSON.parse(process.env.CI_JOB_NAMES || '{}')
@@ -54,11 +55,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       const workflow='.github/workflows/ci.yml'
       const trusted=readFileSync(join(process.env.GITHUB_WORKSPACE,workflow),'utf8')
-      const manifest=JSON.parse(await content('pdlc-node-app/package.json'))
+      const manifest=JSON.parse(await content(app+'package.json'))
       coverage=coverageEvidence(input.checks.tests,await content(workflow),trusted,manifest.scripts?.['test:coverage'])
     } catch { console.error('Coverage recipe unavailable; leaving evidence unknown') }
   }
   input.ci={revision:input.revision,base,ids,coverage}
-  input.sources=baseSources(input.diff,base)
+  input.sources=baseSources(input.diff,base,app)
   writeFileSync(file,JSON.stringify(input))
 }

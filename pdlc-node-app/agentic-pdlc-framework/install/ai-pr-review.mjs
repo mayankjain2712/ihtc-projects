@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 const git = (...args) => execFileSync('git', args, { encoding:'utf8' }).trim()
@@ -14,7 +14,27 @@ if (!repo) {
 }
 const workflow = '.github/workflows/ai-pr-review.yml'
 const template = new URL('.github/workflows/ai-pr-review.yml',import.meta.url)
-const tool = 'agentic-pdlc-framework/tools/ai-pr-review-factory/'
+const suffix = 'agentic-pdlc-framework/tools/ai-pr-review-factory/'
+// The app may live at the repo root or in exactly one subfolder (monorepo).
+// Every path segment must be a real directory, never a symlink.
+const realTool = prefix => {
+  const parts = (prefix+suffix).split('/').filter(Boolean)
+  return parts.every((_,i)=>{
+    const stat = lstatSync(parts.slice(0,i+1).join('/'),{throwIfNoEntry:false})
+    return stat?.isDirectory() && !stat.isSymbolicLink()
+  })
+}
+const candidates = ['',...readdirSync('.',{withFileTypes:true}).filter(d=>d.isDirectory() && !d.isSymbolicLink())
+  .map(d=>d.name+'/').sort()].filter(realTool)
+const preserved = existsSync('.github/workflows/ai-pr-review.yaml') && !existsSync(workflow)
+if (candidates.length > 1) throw Error('Ambiguous app folders: '+candidates.map(c=>c||'./').join(', '))
+if (!candidates.length && !preserved) throw Error('Cannot find '+suffix+' at the repo root or in one subfolder')
+const appDir = candidates[0] ?? ''
+// Rendered into YAML and shell contexts: allow only plain path characters.
+// Keep identical to appDir() in the review tool's src/evidence.mjs (contract-tested).
+if (!/^(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)?$/.test(appDir)) throw Error('Unsafe app folder name: '+appDir)
+const tool = appDir + suffix
+const rendered = Buffer.from(readFileSync(template,'utf8').replaceAll('__APP_DIR__',()=>appDir))
 const runtime = [
   'package.json','factory.config.json','.gitignore','skills/review-contract.md',
   ...['architecture','code','performance','requirements','security','testing'].map(a=>'agents/'+a+'.md'),
@@ -30,7 +50,7 @@ if (!existsSync(workflow) && existsSync('.github/workflows/ai-pr-review.yaml')) 
   console.log('Preserved existing ai-pr-review.yaml')
   process.exit(0)
 }
-if (existsSync(workflow) && !readFileSync(workflow).equals(readFileSync(template))) {
+if (existsSync(workflow) && !readFileSync(workflow).equals(rendered)) {
   console.log('Preserved custom workflow. Verify manually:',workflow)
   process.exit(0)
 }
@@ -41,7 +61,7 @@ if (!existsSync(workflow)) {
   if (mode === '--check') console.log('Workflow not yet installed')
   else {
     mkdirSync(dirname(workflow),{recursive:true})
-    copyFileSync(template,workflow,constants.COPYFILE_EXCL)
+    writeFileSync(workflow,rendered,{flag:'wx'})
     console.log('Installed',workflow)
   }
 } else console.log('Workflow already installed')

@@ -1,0 +1,4 @@
+# Code owners for the PDLC ruleset.
+*                                      @mayankjain2712
+/.github/                              @mayankjain2712
+/pdlc-node-app/agentic-pdlc-framework/ @mayankjain2712
