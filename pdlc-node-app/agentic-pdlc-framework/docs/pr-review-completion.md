@@ -289,3 +289,17 @@ The rerun of the review on the wiring PR ran four of six agents (the cost thresh
 A matrix test runs retries, partial replies and budget ends against missing CI, stale CI and a missing test. None gives PASS or PASS_WITH_WARNINGS.
 
 Cost configuration: `maxObservedCostUsd` (0.50) lives only in `factory.config.json` of the trusted base. The workflow rewrites timeout, output tokens and the input floor from Actions variables, but has no variable for the cost threshold.
+
+## Third review of PR 4 (all six agents ran, 12 blockers)
+
+| Finding | Result | Resolution |
+|---|---|---|
+| A failed evidence re-run drops its valid BLOCKERs (5 agents) | Confirmed | The failed-rerun path keeps the re-run's valid BLOCKERs in the retained result. Test E1 fails on the old code. |
+| Base reader not bound to the CI base commit | Confirmed | A base reader whose commit differs from `ci.base` gives an integrity error (INCOMPLETE). Test E2. |
+| Head commit missing from the repository reported as fetched | Confirmed (reporting; the gate was already safe for acceptance criteria) | The CLI treats an unreadable head commit as a failed fetch. Test E4. |
+| The in-flight marker is cleared before a retry | False positive | Only the in-memory marker is cleared. The checkpoint on disk still names the agent, so a crash fails closed. Test E3. |
+| Last allowed call clears all gaps and the result is PASS | False positive | A complete review with no open gap should pass. Budget stops matter only when gaps remain (invariants test). |
+| Cache key and digest come from the cache itself | Limitation | Local state of the same job. It never feeds acceptance proof. |
+| Architecture and testing failed: evidence does not match the added line | Replayed (E5) | The old gate counts the rejection as a failed review. Valid BLOCKERs are kept, bounded retries run, and a required agent that never completes cannot give PASS. |
+
+The invariants table in `tests/runtime-extra.test.ts` covers: valid blockers always FAIL, including after rejected neighbours, duplicates and budget ends; missing CI, a wrong head or base reader, partial completion and cost stops are never PASS.

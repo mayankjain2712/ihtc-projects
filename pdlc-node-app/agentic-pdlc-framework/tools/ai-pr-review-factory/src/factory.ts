@@ -125,9 +125,11 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
   const config:Config={...baseConfig,requiredChecks:policy.gate.requiredChecks};
   const sleep=options.sleep ?? realSleep;
   // Head files are untrusted, read-only data: scanned as text for test proof and context, never executed.
-  // A head reader must be bound to exactly the reviewed revision; any other commit is not evidence for it.
-  if (options.headReader && options.headReader.rev!==input.revision) {
-    input={...input,integrityError:input.integrityError ?? "Head reader is bound to "+(options.headReader.rev ?? "no commit")+", not to reviewed revision "+input.revision};
+  // Readers must be bound to the commits they claim: the head to the reviewed revision, the base to the one CI reported.
+  const unbound=options.headReader && options.headReader.rev!==input.revision ? "Head reader is bound to "+(options.headReader.rev ?? "no commit")+", not to reviewed revision "+input.revision
+    : options.reader?.rev && input.ci?.base && options.reader.rev!==input.ci.base ? "Base reader is bound to "+options.reader.rev+", not to the base "+input.ci.base+" in the CI evidence" : "";
+  if (unbound) {
+    input={...input,integrityError:input.integrityError ?? unbound};
   } else {
     input={...input,headTests:options.headReader ? readHeadTests(input,policy,options.headReader) : undefined};
   }
@@ -344,7 +346,8 @@ export async function review(input:ReviewInput, options:ReviewOptions) {
             rerun.usage=prior.usage&&rerun.usage?{inputTokens:prior.usage.inputTokens+rerun.usage.inputTokens,outputTokens:prior.usage.outputTokens+rerun.usage.outputTokens,costUsd:prior.usage.costUsd+rerun.usage.costUsd}:null;
             state.results[index]=rerun;
           } else {
-            // A failed re-run never replaces a completed review, but it is reported.
+            // A failed re-run never replaces a completed review, but it is reported and its valid BLOCKERs are kept.
+            for (const f of rerun.findings) if (f.severity==="BLOCKER" && !prior.findings.some(x=>x.severity==="BLOCKER" && x.file===f.file && x.line===f.line && x.ruleId===f.ruleId)) prior.findings.push(f);
             prior.attempts=[...(prior.attempts??[]),...rerun.attempts!];
             prior.usage=prior.usage&&rerun.usage?{inputTokens:prior.usage.inputTokens+rerun.usage.inputTokens,outputTokens:prior.usage.outputTokens+rerun.usage.outputTokens,costUsd:prior.usage.costUsd+rerun.usage.costUsd}:null;
             extraGaps.push("Evidence re-run failed for "+agent+": "+(rerun.error??"unknown")+" (usage kept in totals)");

@@ -121,3 +121,27 @@ test("matrix: missing mandatory evidence is never PASS or PASS_WITH_WARNINGS und
   }
 });
 
+
+// ---- Final invariants: one table over every execution path -----------------------------------------------
+test("invariants: valid blockers always FAIL, missing evidence and failed required agents never pass, budgets hold", async () => {
+  const MISMATCH = { ...BLOCKER("other line"), ruleId: "Z", evidence: "not the added line" };
+  const j = (findings: unknown[], gaps: string[] = []) => JSON.stringify({ findings, gaps, advisories: [] });
+  const only = (agent: string, text: string, n?: number) => (a: string, k: number) => ({ text: a === agent && (n === undefined || k === n) ? text : OK });
+  const cases: [string, ReturnType<typeof fake>, Record<string, unknown>, typeof input, string][] = [
+    ["blocker in the first pass", fake(only("security", j([BLOCKER()]))), {}, input, "FAIL"],
+    ["blocker plus a rejected neighbour, clean retry", fake(only("code", j([BLOCKER(), BAD]), 1)), {}, input, "FAIL"],
+    ["blocker plus a rejected neighbour on every attempt", fake(only("performance", j([BLOCKER(), MISMATCH]))), {}, input, "FAIL"],
+    ["same blocker from two agents counts once", fake((a) => ({ text: a === "code" || a === "security" ? j([BLOCKER()]) : OK })), {}, input, "FAIL"],
+    ["blocker, then the budget ends", fake(only("code", j([BLOCKER()]))), { config: { ...cfg, maxCalls: 3 } }, input, "FAIL"],
+    ["only an invalid citation from a required agent", fake(only("architecture", j([MISMATCH]))), {}, input, "INCOMPLETE"],
+    ["partial completion (3 calls)", fake(() => ({ text: OK })), { config: { ...cfg, maxCalls: 3 } }, input, "INCOMPLETE"],
+    ["cost threshold reached early", fake(() => ({ text: OK, cost: 0.4 })), { config: { ...cfg, maxObservedCostUsd: 0.5 } }, input, "INCOMPLETE"],
+    ["no CI evidence", fake(() => ({ text: OK })), {}, { ...input, ci: undefined }, "INCOMPLETE"],
+    ["head reader for another revision", fake(() => ({ text: OK })), { headReader: memoryReader({}, "d".repeat(40)) }, input, "INCOMPLETE"],
+    ["base reader for another base", fake(() => ({ text: OK })), { reader: memoryReader({}, "c".repeat(40)) }, input, "INCOMPLETE"],
+    ["clean control", fake(() => ({ text: OK })), {}, input, "PASS"],
+  ];
+  for (const [name, f, extra, i, expected] of cases) assert.equal((await run(f, extra, i)).gate.status, expected, name);
+  const dup = await run(fake((a) => ({ text: a === "code" || a === "security" ? j([BLOCKER()]) : OK })));
+  assert.equal(dup.gate.blockers, 1);
+});
