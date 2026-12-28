@@ -51,3 +51,10 @@ test("skip options after the fourth header line and childless describe blocks do
   assert.equal(proveCriterion(file(`describe('${AC1}', () => {\n  assert.ok(x)\n})\n`), AC1).verified, false, "childless describe");
   assert.equal(proveCriterion(file(`describe('${AC1}', () => {\n  it('works', () => {\n    assert.ok(x)\n  })\n})\n`), AC1).verified, true, "describe with a test child");
 });
+
+test("a callback-like word in a title or option value does not hide later skip options", () => {
+  const t = (title: string) => `test('${title} ${AC1}', {\n  name: 'a => b',\n  skip: true }, () => {\n  assert.ok(x)\n})\n`;
+  assert.equal(proveCriterion(file(t("handles function calls")), AC1).verified, false);
+  assert.equal(proveCriterion(file(t("maps a => b")), AC1).verified, false);
+  assert.equal(proveCriterion(file(t("plain").replace("skip: true", "skip: false")), AC1).verified, true);
+});

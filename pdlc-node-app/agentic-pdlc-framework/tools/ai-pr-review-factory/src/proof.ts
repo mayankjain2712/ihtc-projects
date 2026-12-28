@@ -33,7 +33,7 @@ function blocks(rows: string[]): Block[] {
 }
 
 /** The call head up to the test callback, however many lines the options span: test('x', {\n skip: true }, () => ...). */
-const head = (rows: string[], b: Block) => rows.slice(b.start, b.end).join("\n").split(/=>|\bfunction\b/)[0];
+const head = (rows: string[], b: Block) => stripStrings(rows.slice(b.start, b.end).join("\n")).split(/=>|\bfunction\b/)[0];
 const norm = (l: string) => stripComments(l).trim();
 
 /** `added` holds the normalized lines this PR added; the id must be on one of them, inside the same enabled test. */
