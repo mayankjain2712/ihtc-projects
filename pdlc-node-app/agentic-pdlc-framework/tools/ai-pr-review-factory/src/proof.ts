@@ -5,6 +5,8 @@ export type Proof = { verified: boolean; reason: string };
 
 const HEADER = /^\s*(?:x?(?:it|test|describe)|(?:it|test|describe)\.\w+)\s*\(/;
 const SKIPPED = /^\s*(?:x(?:it|test|describe)\b|(?:it|test|describe)\.(?:skip|todo)\b)|\{[^}]*\b(?:skip|todo)\s*:(?!\s*false\b)/;
+/** A suite registers no test case itself: a describe without test children proves nothing. */
+const SUITE = /^\s*(?:x?describe\b|describe\.\w+)/;
 const RUNTIME_SKIP = /\bt\.(?:skip|todo)\s*\(/;
 const ASSERTION = /\b(?:assert(?:\.\w+)?|expect|should)\s*[.(]|\bt\.(?:assert|equal|ok|deepEqual|throws|is|not)\w*\s*\(/;
 
@@ -30,15 +32,15 @@ function blocks(rows: string[]): Block[] {
   });
 }
 
-/** The call head up to the test callback, so options on continuation lines count: test('x', {\n skip: true }, () => ...). */
-const head = (rows: string[], b: Block) => rows.slice(b.start, Math.min(b.end, b.start + 4)).join("\n").split(/=>|\bfunction\b/)[0];
+/** The call head up to the test callback, however many lines the options span: test('x', {\n skip: true }, () => ...). */
+const head = (rows: string[], b: Block) => rows.slice(b.start, b.end).join("\n").split(/=>|\bfunction\b/)[0];
 const norm = (l: string) => stripComments(l).trim();
 
 /** `added` holds the normalized lines this PR added; the id must be on one of them, inside the same enabled test. */
 function leafResults(file: string, text: string, id: string, added?: Set<string>, byLine = false) {
   const rows = stripComments(text).split("\n"), all = blocks(rows);
   const inside = (a: Block, b: Block) => a !== b && a.start >= b.start && a.end <= b.end;
-  return all.filter(b => !all.some(o => inside(o, b))).map(leaf => {
+  return all.filter(b => !all.some(o => inside(o, b)) && !SUITE.test(b.header)).map(leaf => {
     const chain = all.filter(b => b === leaf || inside(leaf, b));
     const body = rows.slice(leaf.start, leaf.end);
     const at = [...chain.map(b => [b.start, b.header] as const), ...body.map((l, i) => [leaf.start + i, l] as const)].filter(([, l]) => names(l, id));
