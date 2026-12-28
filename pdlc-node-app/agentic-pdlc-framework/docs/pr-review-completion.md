@@ -52,7 +52,7 @@ No confirmed defects, so PR #10 is unchanged.
 
 ## 4. PR #11 triage (quality gate core)
 
-Four live reviews ran: run 1 (8 blockers), run 2 (13), run 3 (14), run 4 (16, head `dd23e73`; one agent hit the cost threshold). Findings repeat across agents, so they are deduplicated below. Line numbers are from the reviewed heads. Run 4 contained one new genuine item (added-line location), fixed below. The rest repeats the documented limitations. Review iteration on this PR stops here: further runs would only re-report those limitations.
+Four live reviews ran: run 1 (8 blockers), run 2 (13), run 3 (14), run 4 (16, head `dd23e73`; one agent hit the cost threshold). Findings repeat across agents, so they are deduplicated below. Line numbers are from the reviewed heads. Run 4 contained one new genuine item (added-line location), fixed below. Run 5 (16 blockers, head `13b71e3`, all six agents but one failed on the cost threshold) re-reported only the documented limitations below plus finer variants of line identity (same text at another line of the same file) and indentation-based block boundaries, which need an AST parser and line-exact diff mapping (future enhancement, not done). Review iteration on this PR stops here by decision: each run costs about 0.5 USD and only re-reports these items.
 
 ### Genuine defects (fixed)
 
