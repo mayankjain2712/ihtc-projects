@@ -52,7 +52,7 @@ Response (`200 OK`):
 
 ### Example: `GET /api/tasks/:id?fields=`
 
-`fields` is optional. It is a comma-separated list of the case-sensitive names `id`, `title` and `completed`. Without it the full task is returned. The response is always a JSON object containing only the requested properties. Selection never changes the stored task.
+`fields` is optional. It is a comma-separated list of the case-sensitive names `id`, `title` and `completed`. Without it the full task is returned on a successful GET. With valid `fields`, a `200 OK` GET response contains only the requested properties. Selection never changes the stored task.
 
 ```sh
 # Use the id returned by POST /api/tasks (on a fresh server it is 1).

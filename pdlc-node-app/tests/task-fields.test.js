@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { request } from 'node:http'
+import { connect } from 'node:net'
 import { test } from 'node:test'
-import { createTaskStore } from '../src/tasks.js'
+import { createTaskStore, TASK_FIELDS } from '../src/tasks.js'
 import { fetch, portOf, startApp } from './http.js'
 
 /** @typedef {import('node:http').Server} Server */
@@ -32,6 +32,11 @@ function orderings(items) {
     return [[item], ...orderings(rest).map((tail) => [item, ...tail])]
   })
 }
+
+test('the shared public task field list cannot be widened by an importer', () => {
+  assert.ok(Object.isFrozen(TASK_FIELDS))
+  assert.deepEqual(TASK_FIELDS, ALL_FIELDS)
+})
 
 test('IHTC-6-AC-1: omitting fields returns the full task and preserves values', async (t) => {
   const app = await startApp(t)
@@ -131,7 +136,7 @@ test('IHTC-6-AC-5: selection is read-only and reflects the latest PATCH values',
   const app = await startApp(t)
   const first = await createTask(app, 'First')
   const second = await createTask(app, 'Second', true)
-  const listBefore = await (await fetch(app, '/api/tasks')).json()
+  await assertJson(app, '/api/tasks', 200, [first, second])
   await assertJson(app, `/api/tasks/${first.id}?fields=title`, 200, { title: 'First' })
   await assertJson(app, `/api/tasks/${first.id}`, 200, first)
   const patched = await fetch(app, `/api/tasks/${first.id}`, 'PATCH', { title: 'Renamed', completed: true })
@@ -139,8 +144,7 @@ test('IHTC-6-AC-5: selection is read-only and reflects the latest PATCH values',
   await assertJson(app, `/api/tasks/${first.id}?fields=title,completed`, 200, { title: 'Renamed', completed: true })
   await assertJson(app, `/api/tasks/${second.id}?fields=id,title`, 200, { id: second.id, title: 'Second' })
   await assertJson(app, `/api/tasks/${second.id}`, 200, second)
-  assert.deepEqual(listBefore, [first, second])
-  assert.deepEqual(await (await fetch(app, '/api/tasks?fields=title')).json(), [
+  await assertJson(app, '/api/tasks?fields=title', 200, [
     { id: first.id, title: 'Renamed', completed: true }, second,
   ])
 })
@@ -148,18 +152,28 @@ test('IHTC-6-AC-5: selection is read-only and reflects the latest PATCH values',
 /**
  * Raw HTTP request so the client adds no cache headers and the wire bytes are visible.
  * @param {Server} app @param {string} path @param {string} method @param {Record<string, string>} [headers]
- * @returns {Promise<{ status: number | undefined, headers: Record<string, unknown>, bytes: number }>}
  */
-function raw(app, path, method, headers = {}) {
-  return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port: portOf(app), path, method, headers, agent: false }, (res) => {
-      let bytes = 0
-      res.on('data', (chunk) => { bytes += chunk.length })
-      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, bytes }))
-    })
-    req.on('error', reject)
-    req.end()
-  })
+async function raw(app, path, method, headers = {}) {
+  const socket = connect(portOf(app), '127.0.0.1')
+  socket.setTimeout(5000, () => socket.destroy(Error('HTTP response timeout')))
+  const extra = Object.entries(headers).map(([key, value]) => key + ': ' + value)
+  socket.write([`${method} ${path} HTTP/1.1`, 'Host: localhost', 'Connection: close', ...extra, '', ''].join('\r\n'))
+  let wire = ''
+  for await (const chunk of socket.setEncoding('latin1')) wire += chunk
+  return parseResponse(wire)
+}
+
+/** Latin-1 preserves one character per wire byte. @param {string} wire */
+function parseResponse(wire) {
+  const end = wire.indexOf('\r\n\r\n')
+  assert.ok(end > 0, 'missing HTTP header terminator')
+  const [statusLine, ...lines] = wire.slice(0, end).split('\r\n')
+  assert.match(statusLine, /^HTTP\/1\.1 \d{3} /)
+  const headers = Object.fromEntries(lines.map(line => {
+    const i = line.indexOf(':')
+    return [line.slice(0, i).toLowerCase(), line.slice(i + 1).trim()]
+  }))
+  return { status: Number(statusLine.split(' ')[1]), headers, bytes: wire.length - end - 4 }
 }
 
 /** @param {Record<string, unknown>} headers */
@@ -190,12 +204,16 @@ test('IHTC-6-AC-6: conditional headers behave the same with and without fields',
   // Baseline Express behavior, independent of `fields`: no ETag, `*` matches, no Last-Modified to compare.
   const conditions = [[{ 'If-None-Match': '*' }, 304], [{ 'If-Modified-Since': future }, 200], [{}, 200]]
   for (const [headers, status] of /** @type {[Record<string, string>, number][]} */ (conditions)) {
-    const full = await raw(app, `/api/tasks/${id}`, 'GET', headers)
-    const selected = await raw(app, `/api/tasks/${id}?fields=id`, 'GET', headers)
-    const head = await raw(app, `/api/tasks/${id}?fields=id`, 'HEAD', headers)
-    assert.deepEqual([full.status, selected.status, head.status], [status, status, status])
-    assert.equal(selected.headers.etag, undefined)
-    assert.equal(full.headers.etag, undefined)
+    for (const path of [`/api/tasks/${id}`, `/api/tasks/${id}?fields=id`]) {
+      const get = await raw(app, path, 'GET', headers)
+      const head = await raw(app, path, 'HEAD', headers)
+      assert.equal(get.status, status, path)
+      assert.equal(head.status, status, path)
+      assert.equal(get.headers.etag, undefined)
+      assert.deepEqual(stable(head.headers), stable(get.headers), path)
+      assert.equal(head.bytes, 0, path)
+      if (status === 304) assert.equal(get.bytes, 0, path)
+    }
   }
 })
 
@@ -219,6 +237,9 @@ test('IHTC-6-AC-6: unexpected failures return a generic 500 for GET and HEAD, wi
     assert.equal(get.status, 500)
     assert.deepEqual(await get.json(), { error: 'Internal server error' })
     const head = await raw(app, path, 'HEAD')
+    const rawGet = await raw(app, path, 'GET')
+    assert.equal(rawGet.status, 500)
+    assert.deepEqual(stable(head.headers), stable(rawGet.headers), path)
     assert.equal(head.status, 500)
     assert.equal(head.bytes, 0)
   }
