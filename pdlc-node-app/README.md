@@ -24,7 +24,7 @@ All task endpoints accept and return `application/json` using an in-memory store
 
 - `POST /api/tasks` — Create a task (`{"title": "...", "completed": false}`). Returns `201`.
 - `GET /api/tasks?limit=100&offset=0` — List tasks in creation order. `limit` is 1–100 (default 100) and `offset` defaults to 0. Returns `200` with an array; the `X-Total-Count` header holds the total number of tasks.
-- `GET /api/tasks/:id` — Fetch a single task by ID. Returns `200` or `404`.
+- `GET /api/tasks/:id[?fields=...]` — Fetch a single task by ID, optionally selecting properties. Returns `200`, `400` or `404`.
 - `PATCH /api/tasks/:id` — Partially update a task's `title`, `completed`, or both. Returns `200` with the complete updated task.
 
 ### Example: `PATCH /api/tasks/:id`
@@ -49,6 +49,31 @@ Response (`200 OK`):
   "completed": true
 }
 ```
+
+### Example: `GET /api/tasks/:id?fields=`
+
+`fields` is optional. It is a comma-separated list of the case-sensitive names `id`, `title` and `completed`. Without it the full task is returned on a successful GET. With valid `fields`, a `200 OK` GET response contains only the requested properties. Selection never changes the stored task.
+
+```sh
+# Use the id returned by POST /api/tasks (on a fresh server it is 1).
+curl 'http://127.0.0.1:3000/api/tasks/1'
+# {"id":"1","title":"Review PR","completed":false}
+
+curl 'http://127.0.0.1:3000/api/tasks/1?fields=title,completed'
+# {"title":"Review PR","completed":false}
+
+curl 'http://127.0.0.1:3000/api/tasks/1?fields=id'
+# {"id":"1"}
+
+curl -i 'http://127.0.0.1:3000/api/tasks/1?fields=owner'
+# 400 {"error":"Invalid fields parameter"}
+```
+
+- Names can be in any order. Whitespace around a name is trimmed and `%2C` is accepted for a comma. The query is decoded once.
+- When `fields` is supplied, `id` is returned only if it is selected. Without `fields` the full task, including `id`, is returned.
+- `400 Bad Request`: `{"error": "Invalid fields parameter"}` for an empty or whitespace-only value, an empty list entry, a duplicate name, a repeated `fields` parameter, a wrong-case name, a wildcard or an unknown name. One bad name rejects the whole request.
+- `fields` is checked before the task lookup, so an invalid value returns `400` even when the task does not exist. A valid or omitted `fields` for an unknown ID returns `404`.
+- `HEAD` returns the same status and headers as `GET`, with no body.
 
 ### Validation & Error Responses
 
