@@ -79,7 +79,12 @@ test('IHTC-6-AC-3: empty, malformed, unknown, repeated and wrongly cased fields 
     'fields=Title', 'fields=ID', 'fields=COMPLETED', 'fields=*', 'fields=title,*', 'fields=owner',
     'fields=title,owner', 'fields=owner,title', 'fields=id,title,completed,extra',
   ]
-  for (const query of bad) await assertJson(app, `/api/tasks/${id}?${query}`, 400, INVALID)
+  for (const query of bad) {
+    const path = `/api/tasks/${id}?${query}`
+    const res = await fetch(app, path)
+    assert.equal(res.status, 400, path)
+    assert.deepEqual(await res.json(), INVALID, path)
+  }
 })
 
 test('IHTC-6-AC-3: inherited and internal property names are never exposed', async (t) => {
