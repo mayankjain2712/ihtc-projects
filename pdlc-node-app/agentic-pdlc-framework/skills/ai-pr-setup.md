@@ -30,3 +30,15 @@ that result separately. Do not treat mock results as approval.
 Follow `agentic-pdlc-framework/skills/human-approval.md` even in autonomous mode. After opening the PR, hand off to independent human reviewers. Report pending checks and approvals. Never approve, merge or release automatically.
 
 During GitHub setup run `node agentic-pdlc-framework/install/check-approvals.mjs OWNER/REPO 1` using the configured repository and minimum. Report missing protections. See `agentic-pdlc-framework/skills/human-approval.md` for administrator setup.
+
+## Monorepo layout and CI job names
+
+The installer renders the workflow for the folder that holds
+`agentic-pdlc-framework/` (repo root or one subfolder) and passes it to the
+review scripts as `PDLC_APP_DIR`. The template in `install/.github/workflows/`
+is the source of truth; a test fails if the installed workflow drifts from it.
+
+Set the repository variable `PDLC_CI_JOB_NAMES` to the exact check names the
+review must read, for example
+`{"tests":"PR tests","lint":"PR lint","sast":"PR sast"}`. Unset, it falls back
+to `tests`, `lint` and `sast` (the push-event job names).

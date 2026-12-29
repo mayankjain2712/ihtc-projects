@@ -18,7 +18,7 @@ const lock=file("app/package-lock.json",['"resolved": "file:other"', '"hasInstal
 const tests=file("app/tests/main.test.js",Array(40).fill("assert.ok(true)"));
 const src=file("app/src/main.js",["run()"]);
 const input:ReviewInput={id:"one",revision:"abc",diff:lock+src+tests,requirements:"Run.",
-  checks:{tests:"PASS",lint:"PASS",sast:"PASS"}};
+  checks:{tests:"PASS",lint:"PASS",sast:"PASS"},ci:{revision:"abc",base:"b",ids:{tests:11,lint:12,sast:13},coverage:{include:"src/**",exclude:null,lines:95,branches:90,functions:95}}};
 
 test("CI metadata, raw security coverage, lockfile signals and per-agent sizing",()=>{
   const {packets,bytes,fullBytes}=buildPackets(input,config,true);
@@ -81,7 +81,7 @@ test("failed mandatory checks stop paid requests, unknown evidence stays incompl
   assert.match(unknown.packets.get("code")!.context,/"lint":"UNKNOWN"/);
 });
 
-test("agent caps cannot increase shared output budgets and overruns block PASS",async()=>{
+test("agent caps cannot increase shared output budgets and overruns are reported as technical gaps",async()=>{
   const limits:number[]=[];
   const capped={...provider,reviewMaxTokens:60,async review({outputLimit}:Parameters<Provider["review"]>[0]){
     limits.push(outputLimit!);
@@ -91,8 +91,10 @@ test("agent caps cannot increase shared output budgets and overruns block PASS",
   const result=await review(input,{provider:capped,runDir:await dir(),
     config:{...config,agentOutputTokens:{code:1,security:100}}});
   assert.deepEqual(limits.slice(0,2),[1,11]);
-  assert.equal(result.gate.status,"INCOMPLETE");
+  // A cost-accounting anomaly is a TECHNICAL gap: visible, never a silent PASS, but not a failed review.
+  assert.equal(result.gate.status,"PASS_WITH_WARNINGS");
   assert.ok(result.gate.gaps.includes("Provider exceeded agent output cap"));
+  assert.equal(result.gate.technicalGaps.some(g=>g.text==="Provider exceeded agent output cap"),true);
   await assert.rejects(review(input,{provider:capped,config:{...config,agentOutputTokens:{code:0}}}),/Invalid agentOutputTokens/);
 });
 
@@ -140,7 +142,7 @@ test("testing retry retains routed refs and output cap",async()=>{
     return response
   }}
   const report=await review(input,{provider:stub,runDir:await dir(),config:{...config,maxCalls:7,agentOutputTokens:{testing:9}}})
-  assert.equal(report.gate.status,"PASS")
+  assert.equal(report.gate.status,"PASS_WITH_WARNINGS")
   assert.equal(seen.length,2)
   assert.equal(seen[0],seen[1])
   assert.ok(!seen[0].includes("sha512"))

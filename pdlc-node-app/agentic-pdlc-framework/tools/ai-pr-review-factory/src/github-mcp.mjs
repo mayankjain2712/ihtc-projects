@@ -48,7 +48,15 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     'ghcr.io/github/github-mcp-server@sha256:d8f5526c0257d2a5c5fe06839cb289d663ad20d0d39e59d681f53131716f220e'], { stdio: ['pipe','pipe','inherit'] })
   try {
     const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]()
-    const input = await collect(event, msg => server.stdin.write(JSON.stringify(msg)+'\n'), lines)
+    let input
+    try {
+      input = await collect(event, msg => server.stdin.write(JSON.stringify(msg)+'\n'), lines)
+    } catch (error) {
+      // Report an incomplete read as INCOMPLETE instead of crashing without a report.
+      const pr = event.pull_request
+      input = { id: 'PR-' + event.number, revision: pr.head.sha, diff: '', checks: {},
+        integrityError: error instanceof Error ? error.message : 'GitHub MCP read failed' }
+    }
     writeFileSync(join(process.env.RUNNER_TEMP,'input.json'), JSON.stringify(input), { flag:'wx', mode:0o600 })
   } finally {
     server.stdin.end()

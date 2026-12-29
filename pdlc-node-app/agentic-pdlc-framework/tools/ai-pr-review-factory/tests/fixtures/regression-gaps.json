@@ -1,0 +1,33 @@
+{
+  "pr5": {
+    "note": "Gaps reported by the live review of closed PR #5 (all agents complete, CI green, zero blockers) that kept the check red.",
+    "gaps": [
+      ["security", "Proof is missing that factory.config.json values retained when OPENROUTER_TIMEOUT_MS or OPENROUTER_MAX_TOKENS are unset are verified against the trusted base rather than accepted from the head revision."],
+      ["architecture", "Missing caller inventory proving all relatedSources and baseSources callers pass app or set PDLC_APP_DIR prevents judging interface compatibility."],
+      ["architecture", "Missing evidence.test.ts diff prevents verifying updated callers and coverage for the new appDir interface."],
+      ["architecture", "Missing documented constraint on whether the standalone installer may import runtime code prevents judging how to centralize validation."],
+      ["testing", "The reported CI pass does not identify whether the installer and review-factory test suites ran on this revision."],
+      ["testing", "No current-head integration test shows that the CI script uses PDLC_APP_DIR for both the coverage manifest and trusted source lookup in root and subfolder layouts."],
+      ["testing", "No test verifies that the review runtime rejects an unset PDLC_APP_DIR rather than treating it as a repo-root layout."],
+      ["code", "Missing proof that repository variable PDLC_CI_JOB_NAMES is set to the PR tests, lint and sast job names required by the workflow."],
+      ["testing", "No repository permission evidence confirms that the listed CODEOWNERS account is eligible to own files in the repository."],
+      ["requirements", "Criterion that all review scripts no longer hard-code pdlc-node-app/ is unverified because no repository-wide search evidence was provided."]
+    ],
+    "warnings": [
+      ["architecture", "ARCH-DUPLICATED-CONFIG-CONTRACT", "The PDLC_APP_DIR validation pattern is duplicated in the installer and evidence.mjs."],
+      ["testing", "vacuous-drift-test", "The drift test passes without any assertion when the root workflow file is missing."]
+    ]
+  },
+  "pr8": {
+    "note": "Gaps reported by the live review of PR #8 (IHTC-6): 0 blockers, tests/lint/SAST green, every AC id referenced by a test.",
+    "requirements": "IHTC-6-AC-1 omit fields\nIHTC-6-AC-2 exact selection\nIHTC-6-AC-3 invalid fields 400\nIHTC-6-AC-4 validate before lookup\nIHTC-6-AC-5 read-only\nIHTC-6-AC-6 HEAD and 500",
+    "gaps": [
+      ["code", "Missing Express query-parser configuration proof needed to verify that repeated, bracketed, and many-parameter fields queries cannot bypass validation under AC-2 and AC-3."],
+      ["code", "Missing route registration proof needed to verify HEAD uses the same getTask handler and error responses under AC-6."],
+      ["architecture", "Missing architecture context defining the intended responsibilities and allowed dependencies of tasks.js and task-routes.js prevents a reliable layering judgment on TASK_FIELDS ownership."],
+      ["testing", "AC-3 requires repeated and invalid `fields` values to be rejected, but the current query-parser configuration is missing, so the single 1,000-parameter case cannot establish that later values are never silently dropped."],
+      ["testing", "AC-6 requires conditional behavior to remain unchanged, but no pre-change baseline evidence verifies the expected conditional statuses and validator headers."],
+      ["testing", "The README test does not verify the documented 404 for an unknown task ID."]
+    ]
+  }
+}

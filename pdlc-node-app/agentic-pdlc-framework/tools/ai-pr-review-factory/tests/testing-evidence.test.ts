@@ -9,7 +9,7 @@ import type {Provider, ReviewInput} from "../src/types.ts";
 
 const input: ReviewInput = {
   id:"fixture", revision:"a1", requirements:"Test both branches",
-  checks:{lint:"PASS",tests:"PASS",sast:"PASS"},
+  checks:{lint:"PASS",tests:"PASS",sast:"PASS"},ci:{revision:"a1",base:"b",ids:{tests:11,lint:12,sast:13},coverage:{include:"src/**",exclude:null,lines:95,branches:90,functions:95}},
   diff:"--- a/check.ts\n+++ b/check.ts\n@@ -8,2 +8,3 @@\n unchanged\n-old\n+validate(x);\n+save(x);"
 };
 const good={ref:1,ruleId:"VALIDATE",severity:"WARNING",message:"Missing invalid input test",
@@ -66,7 +66,7 @@ test("one budgeted correction follows all mandatory reviews and is counted on re
   const options={provider,runDir:await temp(),config:{...policy,maxCalls:7}};
   const report=await review(input,options);
   assert.deepEqual(calls,[...policy.agents,"testing"]);
-  assert.equal(report.gate.status,"PASS");
+  assert.equal(report.gate.status,"PASS_WITH_WARNINGS");
   assert.equal(report.gate.findings.length,2);
   assert.equal(report.telemetry.calls,7);
   assert.equal(report.telemetry.outputTokens,35);

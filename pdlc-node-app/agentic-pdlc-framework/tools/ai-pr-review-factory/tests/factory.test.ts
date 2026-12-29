@@ -9,6 +9,7 @@ import { parseFindings,validate } from "../src/validation.ts";
 import type { AgentResult, Provider, ReviewInput } from "../src/types.ts";
 const risky:ReviewInput=JSON.parse(await readFile(new URL("../examples/risky-pr.json",import.meta.url),"utf8"));
 const clean:ReviewInput=JSON.parse(await readFile(new URL("../examples/clean-pr.json",import.meta.url),"utf8"));
+clean.ci={revision:clean.revision,base:"b",ids:{tests:11,lint:12,sast:13},coverage:{include:"src/**",exclude:null,lines:95,branches:90,functions:95}};
 const dir=()=>mkdtemp(join(tmpdir(),"pr-test-"));
 const config=await defaultConfig();
 const allChecks={tests:"PASS",lint:"PASS",sast:"PASS"} as const;
@@ -39,7 +40,7 @@ test("resume reuses results, changed inputs fail",async()=>{
   await review(clean,{provider,runDir});
   const report=await review(clean,{provider,runDir,resume:true});
   assert.equal(report.telemetry.calls,6);
-  await assert.rejects(review({...clean,revision:"new"},{provider,runDir,resume:true}),/matching/);
+  await assert.rejects(review({...clean,revision:"new",ci:{...clean.ci!,revision:"new"}},{provider,runDir,resume:true}),/matching/);
 });
 test("budget stops next request; accurately records overshoot",async()=>{
   const provider:Provider={id:"test",model:"test",async review(){return {text:'{"findings":[],"gaps":[]}',model:"test",usage:{inputTokens:10,outputTokens:5,costUsd:.11},finishReason:"stop"};}};
